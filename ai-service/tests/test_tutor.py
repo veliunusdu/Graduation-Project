@@ -14,6 +14,36 @@ def test_no_sources_never_calls_model(monkeypatch):
     assert result.status == "no_source" and not result.citations
 
 
+def test_web_source_url_is_serialized_for_the_model(monkeypatch):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "done": True,
+                "done_reason": "stop",
+                "message": {
+                    "content": '{"explanation":"Read the example.","next_step":"Try it.","citations":["s1"]}'
+                },
+            }
+
+    def post(*args, **kwargs):
+        payload = json.loads(kwargs["json"]["messages"][1]["content"])
+        assert payload["sources"][0]["url"] == "https://docs.python.org/3/library/csv.html"
+        return Response()
+
+    monkeypatch.setattr("tutor.service.requests.post", post)
+    source = TutorSource(
+        source_id="s1",
+        text="DictReader maps CSV rows to dictionaries.",
+        source_type="web",
+        title="Python CSV documentation",
+        url="https://docs.python.org/3/library/csv.html",
+    )
+    assert answer(request("What does DictReader do?", [source])).citations == ["s1"]
+
+
 def test_explicit_full_assignment_never_calls_model(monkeypatch):
     monkeypatch.setattr("tutor.service.requests.post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("model called")))
     result = answer(request("Ödevimin tamamını yaz", [TutorSource(source_id="s1", text="Ders notu")]))
