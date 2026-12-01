@@ -10,6 +10,7 @@ from schemas.document import (
     ProcessedChunk,
     RetrievalRequest,
     RetrievalResult,
+    SharedRetrievalRequest,
 )
 
 
@@ -23,13 +24,15 @@ def make_chunk(
     material_id: int,
     text: str,
     embedding: list[float],
+    education_level: str = "HighSchool",
+    grade_level: int = 11,
 ) -> ProcessedChunk:
     return ProcessedChunk(
         text=text,
         metadata=ChunkMetadata(
             course_id=course_id,
-            education_level="HighSchool",
-            grade_level=11,
+            education_level=education_level,
+            grade_level=grade_level,
             material_id=material_id,
             page_number=1,
             chunk_id=chunk_id,
@@ -139,6 +142,26 @@ def test_similarity_search_enforces_course_filter_before_ranking(tmp_path):
     assert "UNI_ONLY_7D64" not in " ".join(result.text for result in results)
 
 
+def test_shared_search_requires_authorized_material_ids_and_matching_level(tmp_path):
+    store = SQLiteVectorStore(tmp_path / "vectors.db")
+    store.add([
+        make_chunk("10:1", course_id=1, material_id=10, text="ALLOWED_SHARED", embedding=[1.0, 0.0]),
+        make_chunk("11:1", course_id=2, material_id=11, text="PRIVATE_NOT_ALLOWED", embedding=[1.0, 0.0]),
+        make_chunk("12:1", course_id=3, material_id=12, text="WRONG_GRADE", embedding=[1.0, 0.0], grade_level=10),
+        make_chunk("13:1", course_id=4, material_id=13, text="WRONG_LEVEL", embedding=[1.0, 0.0], education_level="University", grade_level=11),
+    ])
+
+    results = store.search_materials(
+        material_ids=[10, 12, 13],
+        education_level="HighSchool",
+        grade_level=11,
+        query_embedding=[1.0, 0.0],
+        top_k=5,
+    )
+
+    assert [result.text for result in results] == ["ALLOWED_SHARED"]
+
+
 def test_similarity_search_respects_top_k_and_returns_source_metadata(tmp_path):
     store = SQLiteVectorStore(tmp_path / "vectors.db")
     store.add([
@@ -219,6 +242,29 @@ def test_retrieval_service_embeds_question_and_applies_requested_course(tmp_path
     assert embedder.inputs == [["course question"]]
     assert [item.text for item in result.results] == ["course seven"]
     assert result.course_id == 7
+
+
+def test_shared_retrieval_service_uses_only_supplied_material_ids(tmp_path):
+    store = SQLiteVectorStore(tmp_path / "vectors.db")
+    store.add([
+        make_chunk("41:1", course_id=7, material_id=41, text="shared source", embedding=[1.0, 0.0]),
+        make_chunk("42:1", course_id=8, material_id=42, text="private source", embedding=[1.0, 0.0]),
+    ])
+    embedder = QueryEmbedder()
+    service = RetrievalService(embedder=embedder, store=store)
+
+    result = service.retrieve_shared(SharedRetrievalRequest(
+        question=" shared question ",
+        course_id=99,
+        education_level="HighSchool",
+        grade_level=11,
+        material_ids=[41],
+        top_k=5,
+    ))
+
+    assert embedder.inputs == [["shared question"]]
+    assert [item.text for item in result.results] == ["shared source"]
+    assert result.course_id == 99
 
 
 def test_document_pipeline_writes_to_persistent_store(tmp_path):

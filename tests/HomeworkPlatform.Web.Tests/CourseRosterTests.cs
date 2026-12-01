@@ -80,4 +80,31 @@ public class CourseRosterTests
         Assert.Contains("student-a@example.test", html);
         Assert.Contains("student-b@example.test", html);
     }
+
+    [Fact]
+    public async Task TeacherCanEnableWebSearchForAnOwnedCourse()
+    {
+        using var fixture = await OwnershipFixture.CreateAsync();
+        using var teacher = await fixture.TeacherAsync();
+        var course = await fixture.ReadAsync(db => db.Courses.AsNoTracking().SingleAsync(c => c.Id == fixture.CourseAId));
+        var route = $"/Courses/Edit/{fixture.CourseAId}";
+        using var response = await FormClient.PostAsync(teacher, route, new()
+        {
+            ["Name"] = course.Name,
+            ["Description"] = course.Description,
+            ["GradeLevel"] = course.GradeLevel.ToString(),
+            ["IsActive"] = "true",
+            ["AllowSharedMaterialSearch"] = "true",
+            ["AllowWebSearch"] = "true"
+        }, route);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.True(await fixture.ReadAsync(db => db.Courses
+            .Where(c => c.Id == fixture.CourseAId).Select(c => c.AllowWebSearch).SingleAsync()));
+        Assert.True(await fixture.ReadAsync(db => db.Courses
+            .Where(c => c.Id == fixture.CourseAId).Select(c => c.AllowSharedMaterialSearch).SingleAsync()));
+        var details = await teacher.GetStringAsync($"/Courses/Details/{fixture.CourseAId}");
+        Assert.Contains("Shared sources enabled", details);
+        Assert.Contains("Web search enabled", details);
+    }
 }

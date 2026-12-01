@@ -41,8 +41,17 @@ public class StudentCoursesController(ApplicationDbContext database, AIServiceCl
         public int MaterialId { get; init; }
         public string ChunkId { get; init; } = "";
         public double Similarity { get; init; }
+        public string SourceType { get; init; } = "course";
+        public string? Url { get; init; }
+        public DateTimeOffset? RetrievedAt { get; init; }
+        public string? OriginCourseName { get; init; }
     }
-    public record TutorSource(string SourceId, string Text);
+    public record SharedMaterialAccess(int Id, int CourseId, string CourseName, string FileName);
+    public record SharedSourceRequest(string Question, int CourseId, string EducationLevel, int GradeLevel, List<int> MaterialIds, int TopK);
+    public record WebSearchRequest(string Query);
+    public record WebSearchHit(string SourceType, string Title, string Url, string Text, double Score, DateTimeOffset RetrievedAt);
+    public record WebSearchResponse(List<WebSearchHit>? Results);
+    public record TutorSource(string SourceId, string Text, string SourceType, string? Title, string? Url);
     public record TutorContext(int CourseId, string EducationLevel, int GradeLevel);
     public record TutorAssignmentContext(int AssignmentId, string Title, string Description);
     public record TutorRequest(string Question, TutorContext Context, List<TutorSource> Sources, TutorAssignmentContext? Assignment);
@@ -55,6 +64,12 @@ public class StudentCoursesController(ApplicationDbContext database, AIServiceCl
         var description = assignment.Description.Length > 1800 ? assignment.Description[..1800] : assignment.Description;
         return $"{userQuestion}\n\nAssignment title: {assignment.Title}\nAssignment requirements: {description}";
     }
+
+    private static bool IsSafeWebUrl(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri)
+        && uri.Scheme is "http" or "https"
+        && !string.IsNullOrWhiteSpace(uri.Host)
+        && string.IsNullOrEmpty(uri.UserInfo);
 
     [HttpPost]
     public async Task<IActionResult> SearchSources([FromRoute] int id, string? question, CancellationToken ct, bool tutor = false, int? assignmentId = null)
@@ -79,38 +94,109 @@ public class StudentCoursesController(ApplicationDbContext database, AIServiceCl
         }
         var readyCount = await database.CourseMaterials.CountAsync(m => m.CourseId == id && m.Status == MaterialStatus.Ready, ct);
         ViewData["ReadyMaterialCount"] = readyCount;
-        if (readyCount == 0)
+        if (readyCount == 0 && (!tutor || (!course.AllowSharedMaterialSearch && !course.AllowWebSearch)))
         {
             if (!await Enrolled.AnyAsync(c => c.Id == id, ct)) return NotFound();
             return View("SearchSources", new List<CourseSource>());
         }
 
         var retrievalQuestion = BuildRetrievalQuestion(question, assignment);
-        var response = await ai.PostJsonAsync<SourceRequest, SourceResponse>("rag/retrieve", new(retrievalQuestion, id, 20), ct);
-        if (!response.Success || response.Data?.CourseId != id || response.Data.Results is null)
-            return AIUnavailable(id, "Course sources could not be searched right now. Check that the AI service is running and try again.");
+        var sources = new List<CourseSource>();
+        if (readyCount > 0)
+        {
+            var response = await ai.PostJsonAsync<SourceRequest, SourceResponse>("rag/retrieve", new(retrievalQuestion, id, 20), ct);
+            if (!response.Success || response.Data?.CourseId != id || response.Data.Results is null)
+                return AIUnavailable(id, "Course sources could not be searched right now. Check that the AI service is running and try again.");
 
-        var hits = response.Data.Results
-            .Where(hit => hit?.Metadata is { CourseId: var courseId, MaterialId: > 0, PageNumber: > 0 } && courseId == id
-                && !string.IsNullOrWhiteSpace(hit.Metadata.ChunkId)
-                && double.IsFinite(hit.Score) && hit.Score >= options.Value.SourceMinimumScore && hit.Score <= 1.000001
-                && !string.IsNullOrWhiteSpace(hit.Text))
-            .OrderByDescending(hit => hit.Score)
-            .DistinctBy(hit => (hit.Metadata!.MaterialId, hit.Metadata.ChunkId)).ToList();
-        var ids = hits.Select(hit => hit.Metadata!.MaterialId).Distinct().ToArray();
-        var allowed = await database.CourseMaterials.AsNoTracking()
-            .Where(m => m.CourseId == id && m.Status == MaterialStatus.Ready && ids.Contains(m.Id)
-                && Enrolled.Any(c => c.Id == m.CourseId))
-            .ToDictionaryAsync(m => m.Id, m => m.OriginalFileName, ct);
-        var sources = hits.Where(hit => allowed.ContainsKey(hit.Metadata!.MaterialId)).Take(3)
-            .Select(hit => new CourseSource(allowed[hit.Metadata!.MaterialId], hit.Metadata.PageNumber, hit.Text)
-            { MaterialId = hit.Metadata.MaterialId, ChunkId = hit.Metadata.ChunkId, Similarity = hit.Score }).ToList();
+            var hits = response.Data.Results
+                .Where(hit => hit?.Metadata is { CourseId: var courseId, MaterialId: > 0, PageNumber: > 0 } && courseId == id
+                    && !string.IsNullOrWhiteSpace(hit.Metadata.ChunkId)
+                    && double.IsFinite(hit.Score) && hit.Score >= options.Value.SourceMinimumScore && hit.Score <= 1.000001
+                    && !string.IsNullOrWhiteSpace(hit.Text))
+                .OrderByDescending(hit => hit.Score)
+                .DistinctBy(hit => (hit.Metadata!.MaterialId, hit.Metadata.ChunkId)).ToList();
+            var ids = hits.Select(hit => hit.Metadata!.MaterialId).Distinct().ToArray();
+            var allowed = await database.CourseMaterials.AsNoTracking()
+                .Where(m => m.CourseId == id && m.Status == MaterialStatus.Ready && ids.Contains(m.Id)
+                    && Enrolled.Any(c => c.Id == m.CourseId))
+                .ToDictionaryAsync(m => m.Id, m => m.OriginalFileName, ct);
+            sources = hits.Where(hit => allowed.ContainsKey(hit.Metadata!.MaterialId)).Take(3)
+                .Select(hit => new CourseSource(allowed[hit.Metadata!.MaterialId], hit.Metadata.PageNumber, hit.Text)
+                { MaterialId = hit.Metadata.MaterialId, ChunkId = hit.Metadata.ChunkId, Similarity = hit.Score }).ToList();
+        }
+        if (tutor && sources.Count == 0 && course.AllowSharedMaterialSearch)
+        {
+            var candidateIds = await database.CourseMaterials.AsNoTracking()
+                .Where(m => m.IsShared && m.Status == MaterialStatus.Ready && m.Course.IsActive
+                    && m.CourseId != id && m.Course.EducationLevel == course.EducationLevel
+                    && m.Course.GradeLevel == course.GradeLevel)
+                .OrderByDescending(m => m.Id).Select(m => m.Id).Take(100).ToListAsync(ct);
+            if (candidateIds.Count > 0)
+            {
+                var shared = await ai.PostJsonAsync<SharedSourceRequest, SourceResponse>(
+                    "rag/retrieve-shared",
+                    new(retrievalQuestion, id, course.EducationLevel.ToString(), course.GradeLevel, candidateIds, 20), ct);
+                if (!shared.Success || shared.Data?.CourseId != id || shared.Data.Results is null)
+                    return AIUnavailable(id, "Shared course sources could not be searched right now. Please try again later.");
+
+                var allowedShared = await database.CourseMaterials.AsNoTracking()
+                    .Where(m => candidateIds.Contains(m.Id) && m.IsShared && m.Status == MaterialStatus.Ready
+                        && m.Course.IsActive && m.CourseId != id
+                        && m.Course.EducationLevel == course.EducationLevel && m.Course.GradeLevel == course.GradeLevel)
+                    .Select(m => new SharedMaterialAccess(m.Id, m.CourseId, m.Course.Name, m.OriginalFileName))
+                    .ToDictionaryAsync(m => m.Id, ct);
+                sources = shared.Data.Results
+                    .Where(hit => hit?.Metadata is { MaterialId: > 0, PageNumber: > 0 }
+                        && allowedShared.TryGetValue(hit.Metadata.MaterialId, out var access)
+                        && hit.Metadata.CourseId == access.CourseId
+                        && !string.IsNullOrWhiteSpace(hit.Metadata.ChunkId)
+                        && double.IsFinite(hit.Score) && hit.Score >= options.Value.SourceMinimumScore && hit.Score <= 1.000001
+                        && !string.IsNullOrWhiteSpace(hit.Text))
+                    .OrderByDescending(hit => hit.Score)
+                    .DistinctBy(hit => (hit.Metadata!.MaterialId, hit.Metadata.ChunkId)).Take(3)
+                    .Select(hit =>
+                    {
+                        var access = allowedShared[hit.Metadata!.MaterialId];
+                        return new CourseSource(access.FileName, hit.Metadata.PageNumber, hit.Text)
+                        {
+                            ChunkId = hit.Metadata.ChunkId,
+                            Similarity = hit.Score,
+                            SourceType = "shared",
+                            OriginCourseName = access.CourseName
+                        };
+                    }).ToList();
+            }
+        }
+        if (tutor && sources.Count == 0 && course.AllowWebSearch)
+        {
+            var web = await ai.PostJsonAsync<WebSearchRequest, WebSearchResponse>(
+                "web/search", new(retrievalQuestion), ct);
+            if (!web.Success || web.Data?.Results is null)
+                return AIUnavailable(id, "Web sources could not be searched right now. Please try again later.");
+            sources = web.Data.Results
+                .Where(hit => hit.SourceType == "web"
+                    && !string.IsNullOrWhiteSpace(hit.Title) && hit.Title.Length <= 300
+                    && !string.IsNullOrWhiteSpace(hit.Text) && hit.Text.Length <= 2000
+                    && IsSafeWebUrl(hit.Url)
+                    && double.IsFinite(hit.Score) && hit.Score >= 0 && hit.Score <= 1)
+                .OrderByDescending(hit => hit.Score).Take(3)
+                .Select((hit, index) => new CourseSource(hit.Title, 0, hit.Text)
+                {
+                    ChunkId = $"web-{index + 1}",
+                    Similarity = hit.Score,
+                    SourceType = "web",
+                    Url = hit.Url,
+                    RetrievedAt = hit.RetrievedAt
+                }).ToList();
+        }
         if (!await Enrolled.AnyAsync(c => c.Id == id, ct)) return NotFound();
         ViewData["CourseId"] = id;
         if (!tutor) return View(sources);
         course = await Enrolled.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
         if (course == null) return NotFound();
-        var tutorSources = sources.Select((source, index) => new TutorSource($"s{index+1}", source.Text)).ToList();
+        var tutorSources = sources.Select((source, index) => new TutorSource(
+            $"s{index+1}", source.Text, source.SourceType,
+            source.SourceType is "web" or "shared" ? source.FileName : null, source.Url)).ToList();
         var tutorAssignment = assignment == null ? null : new TutorAssignmentContext(
             assignment.Id,
             assignment.Title,

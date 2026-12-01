@@ -32,6 +32,17 @@ class VectorStore(Protocol):
     ) -> list[RetrievedChunk]:
         """Return only the most similar chunks belonging to one course."""
 
+    def search_materials(
+        self,
+        *,
+        material_ids: list[int],
+        education_level: str,
+        grade_level: int,
+        query_embedding: list[float],
+        top_k: int,
+    ) -> list[RetrievedChunk]:
+        """Search only explicitly authorized compatible material identifiers."""
+
 
 class InMemoryVectorStore:
     """Small test adapter implementing the same contract as the persistent store."""
@@ -64,6 +75,29 @@ class InMemoryVectorStore:
                 chunk
                 for chunk in self._chunks.values()
                 if chunk.metadata.course_id == course_id
+            ]
+        return _rank_chunks(candidates, query_embedding, top_k)
+
+    def search_materials(
+        self,
+        *,
+        material_ids: list[int],
+        education_level: str,
+        grade_level: int,
+        query_embedding: list[float],
+        top_k: int,
+    ) -> list[RetrievedChunk]:
+        _validate_material_search(
+            material_ids, education_level, grade_level, query_embedding, top_k
+        )
+        allowed = set(material_ids)
+        with self._lock:
+            candidates = [
+                chunk
+                for chunk in self._chunks.values()
+                if chunk.metadata.material_id in allowed
+                and chunk.metadata.education_level == education_level
+                and chunk.metadata.grade_level == grade_level
             ]
         return _rank_chunks(candidates, query_embedding, top_k)
 
@@ -235,6 +269,62 @@ class SQLiteVectorStore:
             )
         return _rank_chunks(candidates, query_embedding, top_k)
 
+    def search_materials(
+        self,
+        *,
+        material_ids: list[int],
+        education_level: str,
+        grade_level: int,
+        query_embedding: list[float],
+        top_k: int,
+    ) -> list[RetrievedChunk]:
+        _validate_material_search(
+            material_ids, education_level, grade_level, query_embedding, top_k
+        )
+        identity = self.model_identity() if self.model_identity else None
+        placeholders = ",".join("?" for _ in material_ids)
+        try:
+            with closing(self._connect()) as connection, connection:
+                connection.execute("BEGIN")
+                self._check_identity(connection, identity, write=False)
+                rows = connection.execute(
+                    f"""
+                    SELECT chunk_id, course_id, education_level, grade_level,
+                           material_id, page_number, text, embedding,
+                           embedding_dimensions
+                    FROM vector_chunks
+                    WHERE material_id IN ({placeholders})
+                      AND education_level = ?
+                      AND grade_level = ?
+                    """,
+                    [*material_ids, education_level, grade_level],
+                ).fetchall()
+        except sqlite3.Error as exc:
+            raise VectorStoreError("Could not search shared document embeddings.") from exc
+
+        candidates = []
+        for row in rows:
+            embedding = json.loads(row["embedding"])
+            if row["embedding_dimensions"] != len(query_embedding):
+                raise IndexCompatibilityError(
+                    "Embedding dimensions do not match. Reindex materials in a new vector database."
+                )
+            candidates.append(
+                ProcessedChunk(
+                    text=row["text"],
+                    metadata={
+                        "course_id": row["course_id"],
+                        "education_level": row["education_level"],
+                        "grade_level": row["grade_level"],
+                        "material_id": row["material_id"],
+                        "page_number": row["page_number"],
+                        "chunk_id": row["chunk_id"],
+                    },
+                    embedding=embedding,
+                )
+            )
+        return _rank_chunks(candidates, query_embedding, top_k)
+
     def get_for_material(self, material_id: int) -> list[ProcessedChunk]:
         try:
             with closing(self._connect()) as connection, connection:
@@ -295,6 +385,24 @@ def _validate_search(
         raise ValueError("course_id must be positive.")
     if top_k <= 0:
         raise ValueError("top_k must be positive.")
+    _validate_embedding(query_embedding)
+
+
+def _validate_material_search(
+    material_ids: list[int],
+    education_level: str,
+    grade_level: int,
+    query_embedding: list[float],
+    top_k: int,
+) -> None:
+    if not material_ids or len(set(material_ids)) != len(material_ids):
+        raise ValueError("material_ids must be a non-empty unique list.")
+    if any(material_id <= 0 for material_id in material_ids):
+        raise ValueError("material_ids must be positive.")
+    if education_level not in {"HighSchool", "University"}:
+        raise ValueError("education_level is invalid.")
+    if grade_level <= 0 or top_k <= 0:
+        raise ValueError("grade_level and top_k must be positive.")
     _validate_embedding(query_embedding)
 
 

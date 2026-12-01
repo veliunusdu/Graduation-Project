@@ -20,6 +20,13 @@ from schemas.document import (
     DocumentProcessingResult,
     RetrievalRequest,
     RetrievalResult,
+    SharedRetrievalRequest,
+)
+from web_search.service import (
+    WebSearchError,
+    WebSearchRequest,
+    WebSearchResponse,
+    search_web,
 )
 
 app = FastAPI(title=settings.APP_NAME)
@@ -108,6 +115,31 @@ async def retrieve_chunks(request: RetrievalRequest):
         ) from exc
 
 
+
+
+@app.post("/rag/retrieve-shared", response_model=RetrievalResult)
+async def retrieve_shared_chunks(request: SharedRetrievalRequest):
+    """Retrieve only web-authorized compatible shared material chunks."""
+    try:
+        return await run_in_threadpool(retrieval_service.retrieve_shared, request)
+    except IndexCompatibilityError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except EmbeddingError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except VectorStoreError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Vector store operation failed.",
+        ) from exc
+
+
+@app.post("/web/search", response_model=WebSearchResponse)
+async def web_search(request: WebSearchRequest):
+    """Search Tavily only when the web application has authorized fallback."""
+    try:
+        return await run_in_threadpool(search_web, request)
+    except WebSearchError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @app.post("/assignments/draft", response_model=DraftResponse)

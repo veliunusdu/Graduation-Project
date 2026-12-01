@@ -47,7 +47,7 @@ public class CoursesController(ApplicationDbContext database, UserManager<Applic
         if (!model.IsActive && selected.Length > 0)
             ModelState.AddModelError(nameof(model.StudentIds), "Activate the course before enrolling students.");
         if (!ModelState.IsValid) return View(model);
-        var course = new Course { Name = model.Name.Trim(), Description = model.Description ?? "", TeacherId = UserId, EducationLevel = model.EducationLevel, GradeLevel = model.GradeLevel, IsActive = model.IsActive };
+        var course = new Course { Name = model.Name.Trim(), Description = model.Description ?? "", TeacherId = UserId, EducationLevel = model.EducationLevel, GradeLevel = model.GradeLevel, IsActive = model.IsActive, AllowSharedMaterialSearch = model.AllowSharedMaterialSearch, AllowWebSearch = model.AllowWebSearch };
         database.Courses.Add(course);
         foreach (var studentId in selected)
             database.StudentCourses.Add(new StudentCourse { Course = course, StudentId = studentId });
@@ -61,7 +61,7 @@ public class CoursesController(ApplicationDbContext database, UserManager<Applic
         var teacher = await users.GetUserAsync(User);
         if (teacher == null) return Challenge();
         if (course.EducationLevel != teacher.EducationLevel) return Forbid();
-        return View(new CourseForm { Name = course.Name, Description = course.Description, EducationLevel = teacher.EducationLevel, GradeLevel = course.GradeLevel, IsActive = course.IsActive });
+        return View(new CourseForm { Name = course.Name, Description = course.Description, EducationLevel = teacher.EducationLevel, GradeLevel = course.GradeLevel, IsActive = course.IsActive, AllowSharedMaterialSearch = course.AllowSharedMaterialSearch, AllowWebSearch = course.AllowWebSearch });
     }
     [HttpPost] public async Task<IActionResult> Edit([FromRoute] int id, CourseForm model)
     {
@@ -79,7 +79,7 @@ public class CoursesController(ApplicationDbContext database, UserManager<Applic
             return View(model);
         }
         course.Name = model.Name.Trim(); course.Description = model.Description ?? "";
-        course.EducationLevel = model.EducationLevel; course.GradeLevel = model.GradeLevel; course.IsActive = model.IsActive;
+        course.EducationLevel = model.EducationLevel; course.GradeLevel = model.GradeLevel; course.IsActive = model.IsActive; course.AllowSharedMaterialSearch = model.AllowSharedMaterialSearch; course.AllowWebSearch = model.AllowWebSearch;
         await database.SaveChangesAsync();
         return RedirectToAction(nameof(Details), new { id });
     }

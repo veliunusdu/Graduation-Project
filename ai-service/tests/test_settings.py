@@ -12,6 +12,8 @@ from config.settings import Settings
 def clean_settings_environment(monkeypatch):
     monkeypatch.delenv("APP_NAME", raising=False)
     monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    monkeypatch.delenv("WEB_SEARCH_PROVIDER", raising=False)
+    monkeypatch.delenv("WEB_SEARCH_API_KEY", raising=False)
 
 
 def test_environment_overrides_dotenv(tmp_path, monkeypatch):
@@ -48,6 +50,22 @@ def test_document_file_size_limit_is_configurable(monkeypatch):
 
 def test_document_file_size_limit_must_be_positive(monkeypatch):
     monkeypatch.setenv("DOCUMENT_MAX_FILE_SIZE_BYTES", "0")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+def test_tavily_settings_are_loaded_without_exposing_secret(monkeypatch):
+    monkeypatch.setenv("WEB_SEARCH_PROVIDER", "tavily")
+    monkeypatch.setenv("WEB_SEARCH_API_KEY", "tvly-test-secret")
+    configured = Settings(_env_file=None)
+    assert configured.WEB_SEARCH_PROVIDER == "tavily"
+    assert configured.WEB_SEARCH_API_KEY is not None
+    assert configured.WEB_SEARCH_API_KEY.get_secret_value() == "tvly-test-secret"
+    assert "tvly-test-secret" not in repr(configured)
+
+
+def test_unknown_web_search_provider_is_rejected(monkeypatch):
+    monkeypatch.setenv("WEB_SEARCH_PROVIDER", "unknown")
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
 

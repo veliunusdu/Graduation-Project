@@ -1,6 +1,7 @@
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field, HttpUrl, field_validator
+from pydantic import Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +22,10 @@ class Settings(BaseSettings):
     OLLAMA_CODE_REVIEW_MODEL: str = "qwen2.5-coder:7b"
     OLLAMA_EMBEDDING_MODEL: str = "bge-m3"
     OLLAMA_TIMEOUT_SECONDS: float = 120.0
+    WEB_SEARCH_PROVIDER: Literal["disabled", "tavily"] = "disabled"
+    WEB_SEARCH_API_KEY: SecretStr | None = None
+    WEB_SEARCH_TIMEOUT_SECONDS: float = Field(default=15.0, gt=0, le=60)
+    WEB_SEARCH_MAX_RESULTS: int = Field(default=3, ge=1, le=5)
     DOCUMENT_MAX_FILE_SIZE_BYTES: int = Field(default=20 * 1024 * 1024, ge=1)
     DOCUMENT_CHUNK_SIZE: int = 1000
     DOCUMENT_CHUNK_OVERLAP: int = 150
