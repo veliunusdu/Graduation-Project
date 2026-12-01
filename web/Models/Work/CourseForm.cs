@@ -11,4 +11,6 @@ public class CourseForm
     [Range(1, 12)] public int GradeLevel { get; set; } = 9;
     public List<string> StudentIds { get; set; } = new();
     public bool IsActive { get; set; } = true;
+    public bool AllowSharedMaterialSearch { get; set; }
+    public bool AllowWebSearch { get; set; }
 }

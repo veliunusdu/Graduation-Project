@@ -8,6 +8,8 @@ public class Course
     public EducationLevel EducationLevel { get; set; } = EducationLevel.HighSchool;
     public int GradeLevel { get; set; } = 9;
     public bool IsActive { get; set; } = true;
+    public bool AllowSharedMaterialSearch { get; set; }
+    public bool AllowWebSearch { get; set; }
     public string TeacherId { get; set; } = "";
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

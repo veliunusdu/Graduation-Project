@@ -13,11 +13,12 @@ public class CourseMaterialTests
   public bool Fail; public int Calls;
   public Task<MaterialProcessingResult> ProcessAsync(CourseMaterial m,Stream input){Calls++;return Task.FromResult(Fail?new MaterialProcessingResult(false,0,"Servis kapalı"):new(true,2,null));}
  }
- static async Task<HttpResponseMessage> Upload(HttpClient c,int courseId,string name="lesson.txt",byte[]? data=null,bool token=true)
+ static async Task<HttpResponseMessage> Upload(HttpClient c,int courseId,string name="lesson.txt",byte[]? data=null,bool token=true,bool shared=false)
  {
   using var form=new MultipartFormDataContent();
   if(token){var html=await c.GetStringAsync($"/CourseMaterials/Index?courseId={courseId}");var t=Regex.Match(html,"name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"");Assert.True(t.Success);form.Add(new StringContent(WebUtility.HtmlDecode(t.Groups[1].Value)),"__RequestVerificationToken");}
   form.Add(new ByteArrayContent(data??"Türkçe ders notu"u8.ToArray()),"upload",name);
+  if(shared)form.Add(new StringContent("true"),"shareAcrossCourses");
   return await c.PostAsync($"/CourseMaterials/Upload?courseId={courseId}",form);
  }
  [Fact] public async Task UploadAutomaticallyProcessesAndKeepsStudentFileAccessAndOwnershipChecks()
@@ -33,6 +34,19 @@ public class CourseMaterialTests
   Assert.Equal(HttpStatusCode.NotFound,(await student.GetAsync($"/CourseMaterials/Index?courseId={f.CourseBId}")).StatusCode);
   var html=await student.GetStringAsync($"/CourseMaterials/Index?courseId={f.CourseAId}");
   Assert.Contains("AI processing",html);Assert.Contains("AI processing status: Ready",html);Assert.DoesNotContain("/Retry/",html);
+ }
+ [Fact] public async Task OwnerControlsWhetherAMaterialIsSharedAcrossCompatibleCourses()
+ {
+  var p=new Processor();using var f=await OwnershipFixture.CreateAsync(a=>a.ConfigureServices=s=>s.AddSingleton<IMaterialProcessor>(p));using var owner=await f.TeacherAsync();
+  Assert.Equal(HttpStatusCode.Redirect,(await Upload(owner,f.CourseAId,shared:true)).StatusCode);
+  var material=await f.ReadAsync(db=>db.CourseMaterials.SingleAsync());Assert.True(material.IsShared);
+  var route=$"/CourseMaterials/SetSharing/{material.Id}";
+  using var other=await f.TeacherAsync(true);
+  Assert.Equal(HttpStatusCode.NotFound,(await FormClient.PostAsync(other,route,new(){["shared"]="false"},$"/CourseMaterials/Index?courseId={f.CourseBId}")).StatusCode);
+  using var student=await f.StudentAsync();
+  Assert.Equal(HttpStatusCode.Redirect,(await student.PostAsync(route,new FormUrlEncodedContent(new Dictionary<string,string>()))).StatusCode);
+  Assert.Equal(HttpStatusCode.Redirect,(await FormClient.PostAsync(owner,route,new(){["shared"]="false"},$"/CourseMaterials/Index?courseId={f.CourseAId}")).StatusCode);
+  Assert.False(await f.ReadAsync(db=>db.CourseMaterials.Where(m=>m.Id==material.Id).Select(m=>m.IsShared).SingleAsync()));
  }
  [Fact] public async Task AutomaticProcessingFailureKeepsStudentDownloadsAndCanBeRetried()
  {

@@ -25,6 +25,9 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<Course>().ToTable("Courses", table => table.HasCheckConstraint("CK_Courses_EducationGrade",
             "(EducationLevel = 0 AND GradeLevel BETWEEN 9 AND 12) OR (EducationLevel = 1 AND GradeLevel BETWEEN 1 AND 4)"));
         builder.Entity<Course>().Property(c => c.IsActive).HasDefaultValue(true);
+        builder.Entity<Course>().Property(c => c.AllowSharedMaterialSearch).HasDefaultValue(false);
+        builder.Entity<Course>().Property(c => c.AllowWebSearch).HasDefaultValue(false);
+        builder.Entity<CourseMaterial>().Property(m => m.IsShared).HasDefaultValue(false);
         builder.Entity<Course>().HasOne<ApplicationUser>().WithMany().HasForeignKey(c => c.TeacherId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Assignment>().HasOne(a => a.Course).WithMany().HasForeignKey(a => a.CourseId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Assignment>().ToTable("Assignments", t => t.HasCheckConstraint("CK_Assignments_Difficulty", "Difficulty BETWEEN 0 AND 2"));

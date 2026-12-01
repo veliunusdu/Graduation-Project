@@ -7,7 +7,7 @@
         <div class="ep-course-heading">
             <div class="ep-course-symbol"><partial name="_EduPilotIcon" model='@("book")' /></div>
             <div>
-                <div class="ep-course-badges"><span class="ep-course-badge">@EducationRules.Label(course.EducationLevel)</span><span class="ep-course-badge ep-course-badge-neutral">@(course.EducationLevel == EducationLevel.University ? "Year" : "Grade") @course.GradeLevel</span><span class="ep-course-badge @(course.IsActive ? "ep-course-badge-active" : "ep-course-badge-neutral")">@(course.IsActive ? "Active" : "Inactive")</span></div>
+                <div class="ep-course-badges"><span class="ep-course-badge">@EducationRules.Label(course.EducationLevel)</span><span class="ep-course-badge ep-course-badge-neutral">@(course.EducationLevel == EducationLevel.University ? "Year" : "Grade") @course.GradeLevel</span><span class="ep-course-badge @(course.IsActive ? "ep-course-badge-active" : "ep-course-badge-neutral")">@(course.IsActive ? "Active" : "Inactive")</span><span class="ep-course-badge ep-course-badge-neutral">Shared sources @(course.AllowSharedMaterialSearch ? "enabled" : "disabled")</span><span class="ep-course-badge ep-course-badge-neutral">Web search @(course.AllowWebSearch ? "enabled" : "disabled")</span></div>
                 <h1>@course.Name</h1>
                 @if (!string.IsNullOrWhiteSpace(course.Description)) { <p class="ep-course-description">@course.Description</p> }
             </div>

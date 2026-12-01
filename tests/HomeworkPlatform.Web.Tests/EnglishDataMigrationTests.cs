@@ -17,10 +17,11 @@ public class EnglishDataMigrationTests
             var migrations = db.Database.GetMigrations().ToArray();
             var previous = migrations[Array.FindIndex(migrations, m => m.EndsWith("_EnglishCourseData")) - 1];
             await migrator.MigrateAsync(previous);
-            var course = await db.Courses.SingleAsync(c => c.Id == fixture.CourseAId);
-            course.Name = "Programlamaya Giriş";
-            course.Description = "Hazır başlangıç dersi: algoritmalar ve programlamanın temelleri.";
-            await db.SaveChangesAsync();
+            // The old schema intentionally lacks columns added by later migrations,
+            // so seed the pre-migration row without materializing the current model.
+            await db.Database.ExecuteSqlRawAsync(
+                "UPDATE Courses SET Name = 'Programlamaya Giriş', Description = 'Hazır başlangıç dersi: algoritmalar ve programlamanın temelleri.' WHERE Id = {0}",
+                fixture.CourseAId);
             var usersBefore = await db.Users.AsNoTracking().OrderBy(u => u.Id).Select(u => new { u.Id, u.Email, u.PasswordHash }).ToListAsync();
             var enrollmentsBefore = await db.StudentCourses.CountAsync();
             var coursesBefore = await db.Courses.CountAsync();

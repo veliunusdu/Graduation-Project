@@ -21,14 +21,14 @@ public class CourseMaterialsController(ApplicationDbContext db,MaterialFileStore
   return View(await db.CourseMaterials.AsNoTracking().Where(m=>m.CourseId==courseId).OrderByDescending(m=>m.Id).ToListAsync());
  }
  [HttpPost,Authorize(Roles=AppRoles.Teacher),RequestSizeLimit(SubmissionFileOptions.RequestSizeLimit),RequestFormLimits(MultipartBodyLengthLimit=SubmissionFileOptions.RequestSizeLimit)]
- public async Task<IActionResult> Upload(int courseId,IFormFile? upload)
+ public async Task<IActionResult> Upload(int courseId,IFormFile? upload,bool shareAcrossCourses=false)
  {
   var course=await Accessible.SingleOrDefaultAsync(c=>c.Id==courseId);if(course==null)return NotFound();if(!course.IsActive)return Conflict("Önce dersi etkinleştirin.");
   if(upload==null){TempData["MaterialError"]="Dosya seçin.";return RedirectToAction(nameof(Index),new{courseId});}
   StoredSubmissionFile saved;
   try{saved=await files.SaveAsync(upload,HttpContext.RequestAborted);}
   catch(SubmissionFileException ex){TempData["MaterialError"]=ex.Message;return RedirectToAction(nameof(Index),new{courseId});}
-  var m=new CourseMaterial{CourseId=courseId,Course=course,OriginalFileName=saved.OriginalName,StoredFileName=saved.StoredName,FileSize=saved.Size};
+  var m=new CourseMaterial{CourseId=courseId,Course=course,OriginalFileName=saved.OriginalName,StoredFileName=saved.StoredName,FileSize=saved.Size,IsShared=shareAcrossCourses};
   db.CourseMaterials.Add(m);
   try{await db.SaveChangesAsync();}catch{files.DeleteIfPresent(saved.StoredName);throw;}
   await Process(m);
@@ -37,6 +37,18 @@ public class CourseMaterialsController(ApplicationDbContext db,MaterialFileStore
    ? "Material uploaded and AI processing completed."
    : "Material uploaded. AI processing did not complete; the file remains available to your students.";
   return RedirectToAction(nameof(Index),new{courseId});
+ }
+ [HttpPost,Authorize(Roles=AppRoles.Teacher)]
+ public async Task<IActionResult> SetSharing(int id,bool shared)
+ {
+  var m=await db.CourseMaterials.Include(m=>m.Course).SingleOrDefaultAsync(m=>m.Id==id && m.Course.TeacherId==UserId);
+  if(m==null)return NotFound();
+  m.IsShared=shared;
+  await db.SaveChangesAsync();
+  TempData["MaterialNotice"]=shared
+   ? "Material is now available to compatible courses that allow shared-source search."
+   : "Material is private to this course again.";
+  return RedirectToAction(nameof(Index),new{courseId=m.CourseId});
  }
  [HttpPost,Authorize(Roles=AppRoles.Teacher)] public async Task<IActionResult> Retry(int id)
  {

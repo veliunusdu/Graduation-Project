@@ -164,12 +164,104 @@ public class Week7RagTests
     public async Task TutorReceivesOnlyValidatedSourcesAndItsAnswerAndCitationsAppearTogether()
     {
         var handler = new Handler(); using var f = await Fixture(handler); var ids = await Materials(f); using var student = await f.StudentAsync();
+        await f.ReadAsync(async db =>
+        {
+            await db.Courses.Where(c => c.Id == f.CourseAId).ExecuteUpdateAsync(s => s
+                .SetProperty(c => c.AllowSharedMaterialSearch, true)
+                .SetProperty(c => c.AllowWebSearch, true));
+            await db.CourseMaterials.Where(m => m.Id == ids.Foreign)
+                .ExecuteUpdateAsync(s => s.SetProperty(m => m.IsShared, true));
+            return true;
+        });
         handler.Reply = (path, _, _) => Task.FromResult(path.EndsWith("rag/retrieve")
             ? Json(new { course_id = f.CourseAId, results = new[] { Hit(f.CourseAId, ids.Ready, "valid", "A primary key identifies one row."), Hit(f.CourseBId, ids.Foreign, "foreign", "FOREIGN_SECRET") } })
             : Json(new { status = "answered", explanation = "A primary key uniquely identifies each record.", next_step = "Identify the key in the Books table.", citations = new[] { "s1" } }));
         var response = await Ask(student, f.CourseAId, tutor: true); Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var html = await response.Content.ReadAsStringAsync(); Assert.Contains("A primary key uniquely identifies each record.", html); Assert.Contains("allowed-notes.txt", html); Assert.Contains("Page 2", html); Assert.Contains("A primary key identifies one row.", html);
         var tutor = handler.Requests.Single(r => r.Path == "/tutor/answer"); Assert.DoesNotContain("FOREIGN_SECRET", tutor.Body); using var payload = JsonDocument.Parse(tutor.Body); Assert.Equal(f.CourseAId, payload.RootElement.GetProperty("context").GetProperty("course_id").GetInt32()); Assert.Equal(1, payload.RootElement.GetProperty("sources").GetArrayLength());
+        Assert.DoesNotContain(handler.Requests, request => request.Path == "/rag/retrieve-shared");
+        Assert.DoesNotContain(handler.Requests, request => request.Path == "/web/search");
+    }
+
+    [Fact]
+    public async Task TutorUsesLabelledWebFallbackOnlyWhenTeacherEnabledIt()
+    {
+        var handler = new Handler(); using var f = await Fixture(handler); await Materials(f); using var student = await f.StudentAsync();
+        await f.ReadAsync(db => db.Courses.Where(c => c.Id == f.CourseAId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.AllowWebSearch, true)));
+        handler.Reply = (path, _, _) => Task.FromResult(path switch
+        {
+            "/rag/retrieve" => Json(new { course_id = f.CourseAId, results = Array.Empty<object>() }),
+            "/web/search" => Json(new { results = new[] {
+                new { source_type = "web", title = "Python loop guide", url = "https://example.edu/python-loops",
+                    text = "A for loop processes each list item.", score = .87, retrieved_at = "2026-12-01T10:00:00Z" }
+            } }),
+            _ => Json(new { status = "answered", explanation = "Use a loop to process each item.", next_step = "Write one small loop.", citations = new[] { "s1" } })
+        });
+
+        var response = await Ask(student, f.CourseAId, "How do Python loops work?", tutor: true);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("WEB SOURCE", html);
+        Assert.Contains("Python loop guide", html);
+        Assert.Contains("https://example.edu/python-loops", html);
+        Assert.Contains("Retrieved 2026-12-01", html);
+
+        Assert.Equal(new[] { "/rag/retrieve", "/web/search", "/tutor/answer" },
+            handler.Requests.Select(request => request.Path));
+        using var tutor = JsonDocument.Parse(handler.Requests.Single(r => r.Path == "/tutor/answer").Body);
+        var source = tutor.RootElement.GetProperty("sources")[0];
+        Assert.Equal("web", source.GetProperty("source_type").GetString());
+        Assert.Equal("Python loop guide", source.GetProperty("title").GetString());
+        Assert.Equal("https://example.edu/python-loops", source.GetProperty("url").GetString());
+    }
+
+    [Fact]
+    public async Task TutorUsesOnlyExplicitlySharedCompatibleMaterialBeforeWeb()
+    {
+        var handler = new Handler(); using var f = await Fixture(handler); var ids = await Materials(f); using var student = await f.StudentAsync();
+        var privateId = await f.ReadAsync(async db =>
+        {
+            await db.Courses.Where(c => c.Id == f.CourseAId).ExecuteUpdateAsync(s => s
+                .SetProperty(c => c.AllowSharedMaterialSearch, true)
+                .SetProperty(c => c.AllowWebSearch, true));
+            await db.CourseMaterials.Where(m => m.Id == ids.Foreign)
+                .ExecuteUpdateAsync(s => s.SetProperty(m => m.IsShared, true));
+            var privateMaterial = new CourseMaterial
+            {
+                CourseId = f.CourseBId,
+                OriginalFileName = "private-foreign.txt",
+                Status = MaterialStatus.Ready
+            };
+            db.CourseMaterials.Add(privateMaterial);
+            await db.SaveChangesAsync();
+            return privateMaterial.Id;
+        });
+        handler.Reply = (path, _, _) => Task.FromResult(path switch
+        {
+            "/rag/retrieve" => Json(new { course_id = f.CourseAId, results = Array.Empty<object>() }),
+            "/rag/retrieve-shared" => Json(new { course_id = f.CourseAId, results = new object[] {
+                Hit(f.CourseBId, ids.Foreign, "shared-1", "A shared lesson about database joins."),
+                Hit(f.CourseBId, privateId, "private-1", "PRIVATE_FOREIGN_SECRET")
+            } }),
+            _ => Json(new { status = "answered", explanation = "Use the shared lesson to compare joins.", next_step = "Write one join example.", citations = new[] { "s1" } })
+        });
+
+        var response = await Ask(student, f.CourseAId, "How do joins work?", tutor: true);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("SHARED COURSE SOURCE", html);
+        Assert.Contains("foreign-secret.txt", html);
+        Assert.Contains("Shared from Beta-private-course", html);
+        Assert.DoesNotContain("PRIVATE_FOREIGN_SECRET", html);
+        Assert.DoesNotContain($"/CourseMaterials/Download/{ids.Foreign}", html);
+        Assert.DoesNotContain(handler.Requests, request => request.Path == "/web/search");
+
+        using var sharedRequest = JsonDocument.Parse(handler.Requests.Single(r => r.Path == "/rag/retrieve-shared").Body);
+        Assert.Equal(f.CourseAId, sharedRequest.RootElement.GetProperty("course_id").GetInt32());
+        Assert.Equal(new[] { ids.Foreign }, sharedRequest.RootElement.GetProperty("material_ids").EnumerateArray().Select(item => item.GetInt32()));
+        using var tutor = JsonDocument.Parse(handler.Requests.Single(r => r.Path == "/tutor/answer").Body);
+        Assert.Equal("shared", tutor.RootElement.GetProperty("sources")[0].GetProperty("source_type").GetString());
     }
 
     [Fact]

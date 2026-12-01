@@ -13,5 +13,6 @@ public class CourseMaterial
  public DateTime CreatedAt {get;set;}=DateTime.UtcNow;
  public DateTime? ProcessingStartedAt {get;set;}
  public int ChunkCount {get;set;}
+ public bool IsShared {get;set;}
  [MaxLength(300)] public string? ErrorMessage {get;set;}
 }
