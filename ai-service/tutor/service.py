@@ -85,7 +85,7 @@ def answer(request: TutorRequest) -> TutorAnswer:
     payload = {"model": settings.TUTOR_MODEL, "stream": False, "think": False, "keep_alive": 0,
                "options": {"num_ctx": 8192, "num_predict": 1536, "temperature": 0, "seed": 42},
                "format": GeneratedAnswer.model_json_schema(),
-               "messages": [{"role": "system", "content": system}, {"role": "user", "content": json.dumps({"question": request.question, "assignment": request.assignment.model_dump() if request.assignment else None, "sources": [s.model_dump() for s in request.sources]}, ensure_ascii=False)}]}
+               "messages": [{"role": "system", "content": system}, {"role": "user", "content": json.dumps({"question": request.question, "assignment": request.assignment.model_dump() if request.assignment else None, "sources": [s.model_dump(mode="json") for s in request.sources]}, ensure_ascii=False)}]}
     try:
         response = requests.post(str(settings.OLLAMA_BASE_URL).rstrip("/") + "/api/chat", json=payload, timeout=settings.OLLAMA_TIMEOUT_SECONDS)
         response.raise_for_status()
