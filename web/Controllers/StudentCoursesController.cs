@@ -169,47 +169,77 @@ public class StudentCoursesController(ApplicationDbContext database, AIServiceCl
         }
         if (tutor && sources.Count == 0 && course.AllowWebSearch)
         {
-            var web = await ai.PostJsonAsync<WebSearchRequest, WebSearchResponse>(
-                "web/search", new(retrievalQuestion), ct);
-            if (!web.Success || web.Data?.Results is null)
+            var webSources = await SearchWeb(retrievalQuestion, ct);
+            if (webSources == null)
                 return AIUnavailable(id, "Web sources could not be searched right now. Please try again later.");
-            sources = web.Data.Results
-                .Where(hit => hit.SourceType == "web"
-                    && !string.IsNullOrWhiteSpace(hit.Title) && hit.Title.Length <= 300
-                    && !string.IsNullOrWhiteSpace(hit.Text) && hit.Text.Length <= 2000
-                    && IsSafeWebUrl(hit.Url)
-                    && double.IsFinite(hit.Score) && hit.Score >= 0 && hit.Score <= 1)
-                .OrderByDescending(hit => hit.Score).Take(3)
-                .Select((hit, index) => new CourseSource(hit.Title, 0, hit.Text)
-                {
-                    ChunkId = $"web-{index + 1}",
-                    Similarity = hit.Score,
-                    SourceType = "web",
-                    Url = hit.Url,
-                    RetrievedAt = hit.RetrievedAt
-                }).ToList();
+            sources = webSources;
         }
         if (!await Enrolled.AnyAsync(c => c.Id == id, ct)) return NotFound();
         ViewData["CourseId"] = id;
         if (!tutor) return View(sources);
         course = await Enrolled.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
         if (course == null) return NotFound();
-        var tutorSources = sources.Select((source, index) => new TutorSource(
-            $"s{index+1}", source.Text, source.SourceType,
-            source.SourceType is "web" or "shared" ? source.FileName : null, source.Url)).ToList();
-        var tutorAssignment = assignment == null ? null : new TutorAssignmentContext(
-            assignment.Id,
-            assignment.Title,
-            assignment.Description.Length > 4000 ? assignment.Description[..4000] : assignment.Description);
-        var reply = await ai.PostJsonAsync<TutorRequest, TutorResponse>("tutor/answer",
-            new(question, new(id, course.EducationLevel.ToString(), course.GradeLevel), tutorSources, tutorAssignment), ct);
+        var reply = await AskTutor(id, course, question, assignment, sources, ct);
+        if (TutorReplyIsUsable(reply.Data, ToTutorSources(sources))
+            && reply.Data!.Status == "insufficient"
+            && course.AllowWebSearch
+            && sources.All(source => source.SourceType != "web"))
+        {
+            var webSources = await SearchWeb(retrievalQuestion, ct);
+            if (webSources is { Count: > 0 })
+            {
+                sources.AddRange(webSources);
+                reply = await AskTutor(id, course, question, assignment, sources, ct);
+            }
+        }
         if (!await Enrolled.AnyAsync(c => c.Id == id, ct)) return NotFound();
-        if (!reply.Success || reply.Data == null || string.IsNullOrWhiteSpace(reply.Data.Explanation)
-            || reply.Data.Status is not ("answered" or "no_source" or "guidance_only")
-            || reply.Data.Citations == null
-            || reply.Data.Citations.Any(key => !tutorSources.Any(source => source.SourceId == key)))
+        if (!reply.Success || !TutorReplyIsUsable(reply.Data, ToTutorSources(sources)))
             return AIUnavailable(id, "The AI Tutor could not prepare a reply. Please try again later.");
         ViewData["Sources"] = sources;
         return View("Tutor", reply.Data);
     }
+
+    private async Task<List<CourseSource>?> SearchWeb(string query, CancellationToken ct)
+    {
+        var web = await ai.PostJsonAsync<WebSearchRequest, WebSearchResponse>("web/search", new(query), ct);
+        if (!web.Success || web.Data?.Results is null)
+            return null;
+        return web.Data.Results
+            .Where(hit => hit.SourceType == "web"
+                && !string.IsNullOrWhiteSpace(hit.Title) && hit.Title.Length <= 300
+                && !string.IsNullOrWhiteSpace(hit.Text) && hit.Text.Length <= 2000
+                && IsSafeWebUrl(hit.Url)
+                && double.IsFinite(hit.Score) && hit.Score >= 0 && hit.Score <= 1)
+            .OrderByDescending(hit => hit.Score).Take(3)
+            .Select((hit, index) => new CourseSource(hit.Title, 0, hit.Text)
+            {
+                ChunkId = $"web-{index + 1}",
+                Similarity = hit.Score,
+                SourceType = "web",
+                Url = hit.Url,
+                RetrievedAt = hit.RetrievedAt
+            }).ToList();
+    }
+
+    private Task<AIServiceResult<TutorResponse>> AskTutor(int courseId, Course course, string question, Assignment? assignment, List<CourseSource> sources, CancellationToken ct)
+    {
+        var tutorAssignment = assignment == null ? null : new TutorAssignmentContext(
+            assignment.Id,
+            assignment.Title,
+            assignment.Description.Length > 4000 ? assignment.Description[..4000] : assignment.Description);
+        return ai.PostJsonAsync<TutorRequest, TutorResponse>("tutor/answer",
+            new(question, new(courseId, course.EducationLevel.ToString(), course.GradeLevel), ToTutorSources(sources), tutorAssignment), ct);
+    }
+
+    private static List<TutorSource> ToTutorSources(IReadOnlyList<CourseSource> sources) =>
+        sources.Select((source, index) => new TutorSource(
+            $"s{index + 1}", source.Text, source.SourceType,
+            source.SourceType is "web" or "shared" ? source.FileName : null, source.Url)).ToList();
+
+    private static bool TutorReplyIsUsable(TutorResponse? data, IReadOnlyList<TutorSource> sent) =>
+        data != null
+        && !string.IsNullOrWhiteSpace(data.Explanation)
+        && data.Status is "answered" or "no_source" or "guidance_only" or "insufficient"
+        && data.Citations != null
+        && data.Citations.All(key => sent.Any(source => source.SourceId == key));
 }

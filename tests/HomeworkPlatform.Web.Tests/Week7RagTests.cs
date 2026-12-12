@@ -217,6 +217,81 @@ public class Week7RagTests
     }
 
     [Fact]
+    public async Task TutorAddsWebSourcesWhenCoursePassagesDoNotAnswer()
+    {
+        var handler = new Handler(); using var f = await Fixture(handler); var ids = await Materials(f); using var student = await f.StudentAsync();
+        await f.ReadAsync(db => db.Courses.Where(c => c.Id == f.CourseAId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.AllowWebSearch, true)));
+        var tutorCalls = 0;
+        handler.Reply = (path, _, _) =>
+        {
+            if (path == "/rag/retrieve")
+                return Task.FromResult(Json(new { course_id = f.CourseAId, results = new[] { Hit(f.CourseAId, ids.Ready, "valid", "A primary key identifies one row.") } }));
+            if (path == "/web/search")
+                return Task.FromResult(Json(new { results = new[] {
+                    new { source_type = "web", title = "Python loop guide", url = "https://example.edu/python-loops",
+                        text = "A for loop processes each list item.", score = .87, retrieved_at = "2026-12-01T10:00:00Z" }
+                }}));
+            tutorCalls++;
+            return Task.FromResult(tutorCalls == 1
+                ? Json(new { status = "insufficient", explanation = "The course notes do not cover loops.", next_step = "Look for a source about loops.", citations = Array.Empty<string>() })
+                : Json(new { status = "answered", explanation = "Use a for loop for each list item.", next_step = "Write one small loop.", citations = new[] { "s1", "s2" } }));
+        };
+
+        var response = await Ask(student, f.CourseAId, "How do Python loops work?", tutor: true);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Use a for loop for each list item.", html);
+        Assert.Contains("WEB SOURCE", html);
+        Assert.Contains("https://example.edu/python-loops", html);
+        Assert.Contains("COURSE SOURCE", html);
+        Assert.Equal(new[] { "/rag/retrieve", "/tutor/answer", "/web/search", "/tutor/answer" },
+            handler.Requests.Select(request => request.Path));
+        var tutorCallsMade = handler.Requests.Where(request => request.Path == "/tutor/answer").ToList();
+        using var second = JsonDocument.Parse(tutorCallsMade[1].Body);
+        Assert.Equal(2, second.RootElement.GetProperty("sources").GetArrayLength());
+        Assert.Equal("web", second.RootElement.GetProperty("sources")[1].GetProperty("source_type").GetString());
+        Assert.Equal("https://example.edu/python-loops", second.RootElement.GetProperty("sources")[1].GetProperty("url").GetString());
+    }
+
+    [Fact]
+    public async Task TutorKeepsTheCourseGapWhenWebSearchIsOff()
+    {
+        var handler = new Handler(); using var f = await Fixture(handler); var ids = await Materials(f); using var student = await f.StudentAsync();
+        handler.Reply = (path, _, _) => Task.FromResult(path == "/rag/retrieve"
+            ? Json(new { course_id = f.CourseAId, results = new[] { Hit(f.CourseAId, ids.Ready, "valid", "A primary key identifies one row.") } })
+            : Json(new { status = "insufficient", explanation = "The course notes do not cover loops.", next_step = "Ask for a loop example.", citations = Array.Empty<string>() }));
+
+        var response = await Ask(student, f.CourseAId, "How do Python loops work?", tutor: true);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("The course notes do not cover loops.", html);
+        Assert.DoesNotContain("WEB SOURCE", html);
+        Assert.DoesNotContain(handler.Requests, request => request.Path == "/web/search");
+        Assert.Single(handler.Requests, request => request.Path == "/tutor/answer");
+    }
+
+    [Fact]
+    public async Task TutorShowsTheCourseGapWhenSupplementalWebSearchFails()
+    {
+        var handler = new Handler(); using var f = await Fixture(handler); var ids = await Materials(f); using var student = await f.StudentAsync();
+        await f.ReadAsync(db => db.Courses.Where(c => c.Id == f.CourseAId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.AllowWebSearch, true)));
+        handler.Reply = (path, _, _) => Task.FromResult(path switch
+        {
+            "/rag/retrieve" => Json(new { course_id = f.CourseAId, results = new[] { Hit(f.CourseAId, ids.Ready, "valid", "A primary key identifies one row.") } }),
+            "/web/search" => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+            _ => Json(new { status = "insufficient", explanation = "The course notes do not cover loops.", next_step = "Ask for a loop example.", citations = Array.Empty<string>() })
+        });
+
+        var response = await Ask(student, f.CourseAId, "How do Python loops work?", tutor: true);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("The course notes do not cover loops.", await response.Content.ReadAsStringAsync());
+        Assert.Equal(new[] { "/rag/retrieve", "/tutor/answer", "/web/search" },
+            handler.Requests.Select(request => request.Path));
+    }
+
+    [Fact]
     public async Task TutorUsesOnlyExplicitlySharedCompatibleMaterialBeforeWeb()
     {
         var handler = new Handler(); using var f = await Fixture(handler); var ids = await Materials(f); using var student = await f.StudentAsync();

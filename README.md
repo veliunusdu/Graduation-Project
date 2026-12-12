@@ -78,16 +78,18 @@ search query to Tavily and uses Tavily credits. Leave the provider set to
    generates guidance from eligible sources.
 3. To try the fallbacks, edit the target course as its teacher. Both permissions
    are off by default. Enable the relevant permission and ask about a topic
-   without a matching result in the earlier source tiers.
+   without a matching result in the earlier source tiers. With web search
+   enabled, the Tutor also searches the web when a passage is found but does
+   not cover the question.
 
-AI Tutor checks the following tiers in order. It stops searching once a tier
-returns eligible sources.
+AI Tutor checks course materials first, then shared materials when the course
+has no matching passage. Web search stays off unless the teacher enables it.
 
 | Source label | When Tutor uses it |
 | --- | --- |
 | **COURSE SOURCE** | A matching excerpt exists in a Ready material from the student's course. |
 | **SHARED COURSE SOURCE** | Shared-material search is enabled in the target course, and a matching Ready material from another active course at the same education level and grade/year is explicitly shared. The student can see the excerpt without gaining download access. |
-| **WEB SOURCE** | Web search is enabled in the target course, Tavily is configured, and the earlier tiers have no eligible results. The source card shows the title, link, and retrieval date. |
+| **WEB SOURCE** | Web search is enabled in the target course, Tavily is configured, and either the earlier tiers have no eligible results or the Tutor judges those passages insufficient to answer the question. The source card shows the title, link, and retrieval date. |
 
 On the teacher side, **Draft from course materials** prepares an editable
 assignment draft. **Test with AI Agent** checks a saved assignment's wording

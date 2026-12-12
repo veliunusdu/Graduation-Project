@@ -148,3 +148,81 @@ def test_assignment_help_falls_back_to_safe_grounded_guidance_for_invalid_model_
     assert result.citations == ["s1"]
     assert "Öğrenci notlarını işleme" in result.explanation
     assert "Tam çözümü" in result.explanation
+
+
+def model_response(content):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"done": True, "done_reason": "stop", "message": {"content": content}}
+
+    return Response()
+
+
+def test_insufficient_course_sources_do_not_invent_an_answer(monkeypatch):
+    captured = {}
+
+    def post(*args, **kwargs):
+        captured.update(kwargs["json"])
+        return model_response(
+            '{"explanation":"Ders notu döngüleri anlatmıyor.","next_step":"Döngü kaynağı ara.","citations":[],"sources_sufficient":false}'
+        )
+
+    monkeypatch.setattr("tutor.service.requests.post", post)
+    result = answer(request("Döngü nasıl yazılır?", [TutorSource(source_id="s1", text="Birincil anahtar bir satırı tanımlar.")]))
+
+    assert result.status == "insufficient"
+    assert result.citations == []
+    assert "sources_sufficient" in captured["messages"][0]["content"]
+
+
+def test_web_sources_are_cited_with_course_sources(monkeypatch):
+    monkeypatch.setattr(
+        "tutor.service.requests.post",
+        lambda *args, **kwargs: model_response(
+            '{"explanation":"For döngüsü her öğeyi işler.","next_step":"Küçük bir döngü yaz.","citations":["s4"],"sources_sufficient":true}'
+        ),
+    )
+    sources = [
+        TutorSource(source_id="s1", text="Birincil anahtar bir satırı tanımlar."),
+        TutorSource(source_id="s2", text="Tablolar satırlardan oluşur."),
+        TutorSource(source_id="s3", text="Bir foreign key başka bir tabloya bağlanır."),
+        TutorSource(
+            source_id="s4",
+            text="A for loop visits each item.",
+            source_type="web",
+            title="Python loops",
+            url="https://example.edu/python-loops",
+        ),
+    ]
+
+    result = answer(request("Döngü nasıl yazılır?", sources))
+
+    assert result.status == "answered"
+    assert result.citations == ["s4"]
+
+
+def test_unused_web_source_is_still_cited_so_its_link_can_be_shown(monkeypatch):
+    monkeypatch.setattr(
+        "tutor.service.requests.post",
+        lambda *args, **kwargs: model_response(
+            '{"explanation":"Bu sayfa döngüyü kısmen anlatıyor.","next_step":"Örneği kendin yaz.","citations":[],"sources_sufficient":false}'
+        ),
+    )
+    sources = [
+        TutorSource(source_id="s1", text="Birincil anahtar bir satırı tanımlar."),
+        TutorSource(
+            source_id="s2",
+            text="A for loop visits each item.",
+            source_type="web",
+            title="Python loops",
+            url="https://example.edu/python-loops",
+        ),
+    ]
+
+    result = answer(request("Döngü nasıl yazılır?", sources))
+
+    assert result.status == "answered"
+    assert result.citations == ["s2"]
