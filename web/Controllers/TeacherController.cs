@@ -1,5 +1,6 @@
 using HomeworkPlatform.Web.Data;
 using HomeworkPlatform.Web.Models;
+using HomeworkPlatform.Web.Models.Domain;
 using HomeworkPlatform.Web.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -33,6 +34,67 @@ public class TeacherController(ApplicationDbContext database, UserManager<Applic
             orderby s.UpdatedAt descending
             select new TeacherSubmissionRow(s, (student.FirstName + " " + student.LastName).Trim(), student.Email ?? "")).ToListAsync();
         return View(rows);
+    }
+
+    [HttpGet, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Analytics([FromQuery] int? courseId, CancellationToken ct)
+    {
+        if (!ModelState.IsValid) return BadRequest();
+        var report = await ReadAnalyticsAsync(courseId, ct);
+        return report == null ? NotFound() : View(report);
+    }
+
+    [HttpGet, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> AnalyticsData([FromQuery] int? courseId, CancellationToken ct)
+    {
+        if (!ModelState.IsValid) return BadRequest();
+        var report = await ReadAnalyticsAsync(courseId, ct);
+        return report == null ? NotFound() : Ok(report);
+    }
+
+    private async Task<TeacherAnalyticsViewModel?> ReadAnalyticsAsync(int? courseId, CancellationToken ct)
+    {
+        var teacherId = UserId;
+        var ownedCourses = database.Courses.AsNoTracking().Where(course => course.TeacherId == teacherId);
+        var options = await ownedCourses.OrderBy(course => course.Name).ThenBy(course => course.Id)
+            .Select(course => new AnalyticsCourse(course.Id, course.Name)).ToListAsync(ct);
+        if (courseId.HasValue && !options.Any(course => course.Id == courseId.Value)) return null;
+
+        var scopedCourses = courseId.HasValue ? ownedCourses.Where(course => course.Id == courseId.Value) : ownedCourses;
+        var submissions = database.Submissions.AsNoTracking()
+            .Where(submission => scopedCourses.Any(course => course.Id == submission.Assignment.CourseId));
+        var counts = await submissions.GroupBy(submission => submission.Assignment.CourseId)
+            .Select(group => new { CourseId = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(row => row.CourseId, row => row.Count, ct);
+
+        var latest = from analysis in database.AIAnalyses.AsNoTracking()
+            join submission in submissions on analysis.SubmissionId equals submission.Id
+            where analysis.SubmissionVersion == submission.UpdatedAt &&
+                !database.AIAnalyses.Any(newer => newer.SubmissionId == analysis.SubmissionId
+                    && newer.SubmissionVersion == analysis.SubmissionVersion && newer.Id > analysis.Id)
+            select analysis;
+        var reportable = latest.Where(analysis => analysis.Status == AnalysisStatus.Completed || analysis.Status == AnalysisStatus.Partial);
+        var analyzed = await reportable.GroupBy(analysis => analysis.Submission.Assignment.CourseId)
+            .Select(group => new
+            {
+                CourseId = group.Key,
+                Completed = group.Count(analysis => analysis.Status == AnalysisStatus.Completed),
+                Partial = group.Count(analysis => analysis.Status == AnalysisStatus.Partial)
+            }).ToDictionaryAsync(row => row.CourseId, ct);
+        var issues = await database.AIAnalysisFindings.AsNoTracking()
+            .Where(finding => reportable.Any(analysis => analysis.Id == finding.AIAnalysisId))
+            .GroupBy(finding => new { finding.Category, finding.Severity })
+            .OrderByDescending(group => group.Count()).ThenBy(group => group.Key.Category).ThenBy(group => group.Key.Severity)
+            .Select(group => new AnalyticsIssue(group.Key.Category, group.Key.Severity, group.Count()))
+            .Take(10).ToListAsync(ct);
+        var courses = options.Where(course => !courseId.HasValue || course.Id == courseId.Value)
+            .Select(course =>
+            {
+                var results = analyzed.GetValueOrDefault(course.Id);
+                return new AnalyticsCourseTotals(course.Id, course.Name, counts.GetValueOrDefault(course.Id),
+                    results?.Completed ?? 0, results?.Partial ?? 0);
+            }).ToList();
+        return new(courseId, options, courses, issues);
     }
 
     [HttpGet] public async Task<IActionResult> Index()

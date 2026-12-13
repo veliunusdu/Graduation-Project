@@ -1,0 +1,69 @@
+@model HomeworkPlatform.Web.Models.TeacherAnalyticsViewModel
+@{ ViewData["Title"] = "Teacher analytics"; }
+
+<div class="ep-teacher-heading"><h1>Teacher analytics</h1></div>
+<form asp-action="Analytics" method="get" class="ep-form-card mb-4">
+    <div class="d-flex flex-wrap gap-3 align-items-end">
+        <div>
+            <label for="analytics-course" class="form-label">Course</label>
+            <select class="form-select" id="analytics-course" name="courseId">
+                <option value="">All my courses</option>
+                @foreach (var item in Model.CourseOptions)
+                {
+                    <option value="@item.Id" selected="@(item.Id == Model.CourseId)">@item.Name</option>
+                }
+            </select>
+        </div>
+        <button type="submit" class="btn btn-primary">Apply filter</button>
+    </div>
+</form>
+
+<div class="ep-summary-grid">
+    <div class="ep-summary"><strong>@Model.Submissions</strong><span>Submissions</span></div>
+    <div class="ep-summary"><strong>@Model.Completed</strong><span>Completed analyses</span></div>
+    <div class="ep-summary"><strong>@Model.Partial</strong><span>Partial analyses</span></div>
+</div>
+<p class="small ep-muted">Analysis counts and findings use the latest analysis for each submission’s current version.</p>
+
+@if (!Model.CourseId.HasValue && Model.Courses.Count > 0)
+{
+    <section class="ep-form-card mb-4">
+        <h2 class="h5">By course</h2>
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th scope="col">Course</th><th scope="col">Submissions</th><th scope="col">Completed</th><th scope="col">Partial</th></tr></thead>
+                <tbody>
+                    @foreach (var row in Model.Courses)
+                    {
+                        <tr>
+                            <th scope="row"><a asp-action="Analytics" asp-route-courseId="@row.CourseId">@row.CourseName</a></th>
+                            <td>@row.Submissions</td><td>@row.Completed</td><td>@row.Partial</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
+<section class="ep-form-card">
+    <h2 class="h5">Common issues</h2>
+    @if (Model.CommonIssues.Count == 0)
+    {
+        <p class="ep-muted mb-0">No findings for the selected courses yet.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th scope="col">Category</th><th scope="col">Severity</th><th scope="col">Findings</th></tr></thead>
+                <tbody>
+                    @foreach (var issue in Model.CommonIssues)
+                    {
+                        <tr><th scope="row">@issue.Category.Replace('_', ' ')</th><td>@issue.Severity</td><td>@issue.Count</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

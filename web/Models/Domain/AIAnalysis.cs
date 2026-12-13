@@ -14,4 +14,7 @@ public class AIAnalysis
     public DateTime? StartedAt { get; set; }
     public DateTime? CompletedAt { get; set; }
     public string? ErrorCode { get; set; }
+    public string? OverallSummary { get; set; }
+    public string? ModelVersion { get; set; }
+    public List<AIAnalysisFinding> Findings { get; set; } = [];
 }

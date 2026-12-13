@@ -14,6 +14,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<StudentCourse> StudentCourses => Set<StudentCourse>();
     public DbSet<Submission> Submissions => Set<Submission>();
     public DbSet<AIAnalysis> AIAnalyses => Set<AIAnalysis>();
+    public DbSet<AIAnalysisFinding> AIAnalysisFindings => Set<AIAnalysisFinding>();
     public DbSet<AIConversation> AIConversations => Set<AIConversation>();
     public DbSet<AIMessage> AIMessages => Set<AIMessage>();
 
@@ -61,7 +62,22 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         analysis.HasIndex(a => a.SubmissionId).IsUnique()
             .HasFilter($"\"Status\" IN ({(int)AnalysisStatus.Pending}, {(int)AnalysisStatus.Running})");
         analysis.HasIndex(a => new { a.Status, a.StartedAt });
+        analysis.HasIndex(a => new { a.SubmissionId, a.SubmissionVersion, a.Id });
         analysis.Property(a => a.ErrorCode).HasMaxLength(50);
+        analysis.Property(a => a.OverallSummary).HasMaxLength(6000);
+        analysis.Property(a => a.ModelVersion).HasMaxLength(2048);
+        var finding = builder.Entity<AIAnalysisFinding>();
+        finding.HasOne(f => f.Analysis).WithMany(a => a.Findings).HasForeignKey(f => f.AIAnalysisId).OnDelete(DeleteBehavior.Cascade);
+        finding.HasIndex(f => new { f.AIAnalysisId, f.FindingId }).IsUnique();
+        finding.Property(f => f.FindingId).HasMaxLength(100);
+        finding.Property(f => f.AgentType).HasMaxLength(30);
+        finding.Property(f => f.Category).HasMaxLength(50);
+        finding.Property(f => f.Severity).HasMaxLength(10);
+        finding.Property(f => f.Status).HasMaxLength(30);
+        finding.Property(f => f.Title).HasMaxLength(200);
+        finding.Property(f => f.Description).HasMaxLength(6000);
+        finding.Property(f => f.Evidence).HasMaxLength(5000);
+        finding.Property(f => f.Suggestion).HasMaxLength(4000);
         var conversation = builder.Entity<AIConversation>();
         conversation.HasOne<ApplicationUser>().WithMany().HasForeignKey(c => c.StudentId);
         conversation.HasOne<Course>().WithMany().HasForeignKey(c => c.CourseId);

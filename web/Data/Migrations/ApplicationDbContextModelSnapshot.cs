@@ -126,6 +126,14 @@ namespace HomeworkPlatform.Web.Data.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ModelVersion")
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OverallSummary")
+                        .HasMaxLength(6000)
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid>("RequestId")
                         .HasColumnType("TEXT");
 
@@ -152,7 +160,71 @@ namespace HomeworkPlatform.Web.Data.Migrations
 
                     b.HasIndex("Status", "StartedAt");
 
+                    b.HasIndex("SubmissionId", "SubmissionVersion", "Id");
+
                     b.ToTable("AIAnalyses");
+                });
+
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIAnalysisFinding", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AIAnalysisId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AgentType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(6000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Evidence")
+                        .IsRequired()
+                        .HasMaxLength(5000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FindingId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Severity")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Suggestion")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AIAnalysisId", "FindingId")
+                        .IsUnique();
+
+                    b.ToTable("AIAnalysisFindings");
                 });
 
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIConversation", b =>
@@ -703,6 +775,17 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.Navigation("Submission");
                 });
 
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIAnalysisFinding", b =>
+                {
+                    b.HasOne("HomeworkPlatform.Web.Models.Domain.AIAnalysis", "Analysis")
+                        .WithMany("Findings")
+                        .HasForeignKey("AIAnalysisId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Analysis");
+                });
+
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIConversation", b =>
                 {
                     b.HasOne("HomeworkPlatform.Web.Models.Domain.Assignment", null)
@@ -877,6 +960,11 @@ namespace HomeworkPlatform.Web.Data.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIAnalysis", b =>
+                {
+                    b.Navigation("Findings");
                 });
 
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIConversation", b =>

@@ -12,6 +12,43 @@
     {
         <p class="small ep-muted">@message</p>
     }
+    @if (Model.Analysis is { } analysis)
+    {
+        @if (!string.IsNullOrWhiteSpace(analysis.ModelVersion))
+        {
+            <p class="small text-break"><strong>Models</strong> @analysis.ModelVersion</p>
+        }
+        @if (!string.IsNullOrWhiteSpace(analysis.OverallSummary))
+        {
+            <h4 class="h6">Analysis summary</h4>
+            <p class="text-break">@analysis.OverallSummary</p>
+        }
+        @if (analysis.Findings.Count > 0)
+        {
+            <h4 class="h6">Findings to review</h4>
+            <ul class="list-unstyled">
+                @foreach (var finding in analysis.Findings.OrderBy(f => f.Id))
+                {
+                    <li class="border rounded p-3 mb-2 text-break">
+                        <strong>@finding.Title</strong>
+                        <p class="small ep-muted mb-1">@finding.Severity · @finding.Category.Replace('_', ' ') · @finding.AgentType.Replace('_', ' ')</p>
+                        <p class="mb-2">@finding.Description</p>
+                        @if (finding.Evidence.Length > 0)
+                        {
+                            <p class="mb-1"><strong>Evidence locations</strong></p>
+                            <ul class="mb-2">
+                                @foreach (var location in finding.Evidence.Split('\n'))
+                                {
+                                    <li><code>@location</code></li>
+                                }
+                            </ul>
+                        }
+                        <p class="mb-0"><strong>Suggestion</strong> @finding.Suggestion</p>
+                    </li>
+                }
+            </ul>
+        }
+    }
     @if (Model.CanAnalyze && !Model.IsActive)
     {
         <form asp-action="AnalyzeSubmission" asp-route-id="@Model.SubmissionId" method="post">
