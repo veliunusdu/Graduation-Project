@@ -1,19 +1,37 @@
 @model HomeworkPlatform.Web.Models.Work.AssignmentForm
-@{ ViewData["Title"] = "Create assignment"; }
+@using HomeworkPlatform.Web.Models.Domain
+@{
+    ViewData["Title"] = "Create assignment";
+    var course = (Course)ViewData["DraftCourse"]!;
+    var requestedDifficulty = ViewData["DraftDifficulty"] is Difficulty selected ? selected : Difficulty.Beginner;
+}
 <div class="ep-teacher-heading"><div><span class="ep-eyebrow">YOUR WORKSPACE</span><h1>Create assignment</h1></div></div>
-<p class="ep-muted">Course: @ViewData["CourseName"]</p>
 <div class="ep-ai-banner">
     <div>
         <h2>Create with AI Agent</h2>
-        <p>Draft an assignment from the course materials already uploaded for this class. The draft stays on this page until you save it.</p>
+        <p>Generate a draft from your course materials, then review and publish it.</p>
     </div>
 </div>
 <div class="ep-form-card mb-4">
     <form asp-action="Draft" asp-route-courseId="@ViewData["CourseId"]" method="post">
         @if (ViewData["DraftNotice"] is string notice) { <div class="alert alert-success" role="status">@notice</div> }
+        <dl class="row">
+            <dt class="col-sm-3">Course</dt><dd class="col-sm-9">@course.Name</dd>
+            <dt class="col-sm-3">Education level</dt><dd class="col-sm-9">@(course.EducationLevel == EducationLevel.HighSchool ? "High school" : "University")</dd>
+            <dt class="col-sm-3">Grade level</dt><dd class="col-sm-9">@course.GradeLevel</dd>
+        </dl>
         <div class="mb-3">
             <label for="Topic">Topic</label>
-            <textarea id="Topic" name="Topic" class="form-control" rows="3" maxlength="500" required placeholder="What should the assignment cover?"></textarea>
+            <textarea id="Topic" name="Topic" class="form-control" rows="3" maxlength="500" required placeholder="What should the assignment cover?">@ViewData["DraftTopic"]</textarea>
+        </div>
+        <div class="mb-3">
+            <label for="draftDifficulty">Difficulty</label>
+            <select id="draftDifficulty" name="draftDifficulty" class="form-select">
+                @foreach (var difficulty in Enum.GetValues<Difficulty>())
+                {
+                    <option value="@difficulty" selected="@(difficulty == requestedDifficulty)">@difficulty</option>
+                }
+            </select>
         </div>
         <button class="btn btn-ai" type="submit">Draft from course materials</button>
     </form>

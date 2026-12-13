@@ -190,6 +190,9 @@ namespace HomeworkPlatform.Web.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("AIDraftId")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("CourseId")
                         .HasColumnType("INTEGER");
 
@@ -210,12 +213,20 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.Property<DateTime?>("DueDate")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("LearningObjectives")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AIDraftId")
+                        .IsUnique();
 
                     b.HasIndex("CourseId");
 
@@ -289,6 +300,42 @@ namespace HomeworkPlatform.Web.Data.Migrations
                             t.HasCheckConstraint("CK_Requirements_Order", "\"Order\" BETWEEN 1 AND 100");
 
                             t.HasCheckConstraint("CK_Requirements_Weight", "Weight BETWEEN 1 AND 100");
+                        });
+                });
+
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AssignmentRubricCriterion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AssignmentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Criterion")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Order")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Points")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssignmentId", "Order")
+                        .IsUnique();
+
+                    b.ToTable("AssignmentRubricCriteria", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Rubric_Points", "Points BETWEEN 1 AND 100");
                         });
                 });
 
@@ -665,6 +712,15 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.Navigation("Assignment");
                 });
 
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AssignmentRubricCriterion", b =>
+                {
+                    b.HasOne("HomeworkPlatform.Web.Models.Domain.Assignment", null)
+                        .WithMany("RubricCriteria")
+                        .HasForeignKey("AssignmentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.Course", b =>
                 {
                     b.HasOne("HomeworkPlatform.Web.Data.ApplicationUser", null)
@@ -780,6 +836,8 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.Navigation("Attachments");
 
                     b.Navigation("Requirements");
+
+                    b.Navigation("RubricCriteria");
                 });
 #pragma warning restore 612, 618
         }
