@@ -10,6 +10,7 @@ using HomeworkPlatform.Web.Services.Files;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 namespace HomeworkPlatform.Web.Controllers;
 
@@ -327,6 +328,7 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
         if (!ModelState.IsValid)
         {
             await LoadStudentEmail(submission.StudentId);
+            ViewData["AnalysisPanel"] = await GetAnalysisPanelAsync(submission, HttpContext.RequestAborted);
             return View("Submission", submission);
         }
         submission.TeacherFeedback = model.Feedback.Trim(); submission.TeacherGrade = model.Grade;
@@ -345,6 +347,50 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
             .SingleOrDefaultAsync(s => s.Id == id && s.Assignment.Course.TeacherId == UserId);
         if (submission == null) return NotFound();
         await LoadStudentEmail(submission.StudentId);
+        ViewData["AnalysisPanel"] = await GetAnalysisPanelAsync(submission, HttpContext.RequestAborted);
         return View(submission);
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> AnalyzeSubmission([FromRoute] int id, CancellationToken ct)
+    {
+        var submission = await GetOwnedSubmissionAsync(id, ct);
+        if (submission == null) return NotFound();
+        if (!SubmissionAnalysisArchive.HasZip(submission)) return BadRequest("Upload a ZIP submission to run analysis.");
+
+        var panel = await GetAnalysisPanelAsync(submission, ct);
+        if (!panel.IsActive)
+        {
+            database.AIAnalyses.Add(new AIAnalysis { SubmissionId = id, SubmissionVersion = submission.UpdatedAt });
+            try
+            {
+                await database.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
+            {
+                // Another request queued analysis for this submission first.
+            }
+        }
+        return RedirectToAction(nameof(Submission), new { id });
+    }
+
+    [HttpGet, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> SubmissionAnalysisStatus([FromRoute] int id, CancellationToken ct)
+    {
+        var submission = await GetOwnedSubmissionAsync(id, ct);
+        return submission == null ? NotFound() : PartialView("_SubmissionAnalysisPanel", await GetAnalysisPanelAsync(submission, ct));
+    }
+
+    private Task<Submission?> GetOwnedSubmissionAsync(int id, CancellationToken ct) =>
+        database.Submissions.AsNoTracking().SingleOrDefaultAsync(
+            s => s.Id == id && s.Assignment.Course.TeacherId == UserId, ct);
+
+    private async Task<SubmissionAnalysisPanel> GetAnalysisPanelAsync(Submission submission, CancellationToken ct)
+    {
+        var latest = await database.AIAnalyses.AsNoTracking().Where(a => a.SubmissionId == submission.Id)
+            .OrderByDescending(a => a.Id).FirstOrDefaultAsync(ct);
+        return new(submission.Id, SubmissionAnalysisArchive.HasZip(submission), latest,
+            latest != null && latest.SubmissionVersion != submission.UpdatedAt);
     }
 }

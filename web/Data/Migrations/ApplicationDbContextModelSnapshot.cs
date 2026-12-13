@@ -113,6 +113,48 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.ToTable("DataInitializations");
                 });
 
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIAnalysis", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ErrorCode")
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("SubmissionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("SubmissionVersion")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SubmissionId")
+                        .IsUnique()
+                        .HasFilter("\"Status\" IN (0, 1)");
+
+                    b.HasIndex("Status", "StartedAt");
+
+                    b.ToTable("AIAnalyses");
+                });
+
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIConversation", b =>
                 {
                     b.Property<int>("Id")
@@ -648,6 +690,17 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.HasKey("UserId", "LoginProvider", "Name");
 
                     b.ToTable("AspNetUserTokens", (string)null);
+                });
+
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIAnalysis", b =>
+                {
+                    b.HasOne("HomeworkPlatform.Web.Models.Domain.Submission", "Submission")
+                        .WithMany()
+                        .HasForeignKey("SubmissionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Submission");
                 });
 
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIConversation", b =>
