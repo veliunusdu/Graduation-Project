@@ -309,6 +309,50 @@ public class Week7RagTests
     }
 
     [Fact]
+    public async Task TutorPersistsConversationAndSendsEarlierTurnsOnlyForTheSameStudentAndContext()
+    {
+        var handler = new Handler();
+        using var fixture = await Fixture(handler);
+        using var student = await fixture.StudentAsync();
+        using var otherStudent = await fixture.StudentAsync(other: true);
+        handler.Reply = (_, _, _) => Task.FromResult(Json(new
+        {
+            status = "no_source", explanation = "Try the course notes.", next_step = "Ask the teacher.", citations = Array.Empty<string>()
+        }));
+        var courseId = fixture.CourseAId;
+        var historyRoute = $"/StudentCourses/TutorHistory/{courseId}";
+
+        var first = await Ask(student, courseId, "First private question", tutor: true);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Contains("First private question", await student.GetStringAsync(historyRoute));
+        Assert.DoesNotContain("First private question", await otherStudent.GetStringAsync(historyRoute));
+        Assert.DoesNotContain("First private question",
+            await student.GetStringAsync($"{historyRoute}?assignmentId={fixture.AssignmentAId}"));
+
+        var second = await Ask(student, courseId, "Follow-up question", tutor: true, tokenPage: historyRoute,
+            extras: new() { ["tutorTurn"] = "1" });
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        using var payload = JsonDocument.Parse(handler.Requests.Last().Body);
+        var history = payload.RootElement.GetProperty("conversation_history");
+        Assert.Equal(2, history.GetArrayLength());
+        Assert.Equal("user", history[0].GetProperty("role").GetString());
+        Assert.Equal("First private question", history[0].GetProperty("content").GetString());
+        Assert.Equal("assistant", history[1].GetProperty("role").GetString());
+        Assert.Equal("Try the course notes.", history[1].GetProperty("content").GetString());
+        Assert.Equal(4, await fixture.ReadAsync(database => database.AIMessages.CountAsync()));
+
+        var stale = await Ask(student, courseId, "Follow-up question", tutor: true, tokenPage: historyRoute,
+            extras: new() { ["tutorTurn"] = "1" });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal(2, handler.Requests.Count);
+
+        var other = await Ask(otherStudent, courseId, "A separate student's question", tutor: true);
+        Assert.Equal(HttpStatusCode.OK, other.StatusCode);
+        using var otherPayload = JsonDocument.Parse(handler.Requests.Last().Body);
+        Assert.Equal(0, otherPayload.RootElement.GetProperty("conversation_history").GetArrayLength());
+    }
+
+    [Fact]
     public async Task MissingAntiforgeryAndWrongRoleDoNotReachAI()
     {
         var handler = new Handler(); using var f = await Fixture(handler); await Materials(f); using var student = await f.StudentAsync(); using var teacher = await f.TeacherAsync(); using var anonymous = f.App.NewClient();

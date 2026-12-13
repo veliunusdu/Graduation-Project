@@ -113,6 +113,77 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.ToTable("DataInitializations");
                 });
 
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIConversation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("AssignmentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CourseId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("StudentId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TurnCount")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssignmentId");
+
+                    b.HasIndex("CourseId");
+
+                    b.HasIndex("StudentId", "CourseId")
+                        .IsUnique()
+                        .HasFilter("\"AssignmentId\" IS NULL");
+
+                    b.HasIndex("StudentId", "CourseId", "AssignmentId")
+                        .IsUnique();
+
+                    b.ToTable("AIConversations");
+                });
+
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIMessage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AIConversationId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasMaxLength(6000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsAssistant")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("NextStep")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Turn")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AIConversationId", "Turn", "IsAssistant")
+                        .IsUnique();
+
+                    b.ToTable("AIMessages");
+                });
+
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.Assignment", b =>
                 {
                     b.Property<int>("Id")
@@ -532,6 +603,35 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIConversation", b =>
+                {
+                    b.HasOne("HomeworkPlatform.Web.Models.Domain.Assignment", null)
+                        .WithMany()
+                        .HasForeignKey("AssignmentId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("HomeworkPlatform.Web.Models.Domain.Course", null)
+                        .WithMany()
+                        .HasForeignKey("CourseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("HomeworkPlatform.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIMessage", b =>
+                {
+                    b.HasOne("HomeworkPlatform.Web.Models.Domain.AIConversation", null)
+                        .WithMany("Messages")
+                        .HasForeignKey("AIConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.Assignment", b =>
                 {
                     b.HasOne("HomeworkPlatform.Web.Models.Domain.Course", "Course")
@@ -668,6 +768,11 @@ namespace HomeworkPlatform.Web.Data.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIConversation", b =>
+                {
+                    b.Navigation("Messages");
                 });
 
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.Assignment", b =>
