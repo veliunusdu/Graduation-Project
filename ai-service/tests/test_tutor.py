@@ -1,6 +1,6 @@
 import json
 
-from tutor.service import TutorAssignmentContext, TutorRequest, TutorSource, answer
+from tutor.service import TutorAssignmentContext, TutorHistoryMessage, TutorRequest, TutorSource, answer
 from schemas.context import AgentContext
 
 
@@ -31,6 +31,10 @@ def test_web_source_url_is_serialized_for_the_model(monkeypatch):
     def post(*args, **kwargs):
         payload = json.loads(kwargs["json"]["messages"][1]["content"])
         assert payload["sources"][0]["url"] == "https://docs.python.org/3/library/csv.html"
+        assert payload["conversation_history"] == [
+            {"role": "user", "content": "How are CSV rows represented?"},
+            {"role": "assistant", "content": "A parser can read them as dictionaries."},
+        ]
         return Response()
 
     monkeypatch.setattr("tutor.service.requests.post", post)
@@ -41,7 +45,12 @@ def test_web_source_url_is_serialized_for_the_model(monkeypatch):
         title="Python CSV documentation",
         url="https://docs.python.org/3/library/csv.html",
     )
-    assert answer(request("What does DictReader do?", [source])).citations == ["s1"]
+    data = request("What does DictReader do?", [source])
+    data.conversation_history = [
+        TutorHistoryMessage(role="user", content="How are CSV rows represented?"),
+        TutorHistoryMessage(role="assistant", content="A parser can read them as dictionaries."),
+    ]
+    assert answer(data).citations == ["s1"]
 
 
 def test_explicit_full_assignment_never_calls_model(monkeypatch):

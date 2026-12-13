@@ -13,6 +13,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Assignment> Assignments => Set<Assignment>();
     public DbSet<StudentCourse> StudentCourses => Set<StudentCourse>();
     public DbSet<Submission> Submissions => Set<Submission>();
+    public DbSet<AIConversation> AIConversations => Set<AIConversation>();
+    public DbSet<AIMessage> AIMessages => Set<AIMessage>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -44,5 +46,16 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<Submission>().HasOne(s => s.Assignment).WithMany().HasForeignKey(s => s.AssignmentId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Submission>().HasOne<ApplicationUser>().WithMany().HasForeignKey(s => s.StudentId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Submission>().HasIndex(s => new { s.AssignmentId, s.StudentId }).IsUnique();
+        var conversation = builder.Entity<AIConversation>();
+        conversation.HasOne<ApplicationUser>().WithMany().HasForeignKey(c => c.StudentId);
+        conversation.HasOne<Course>().WithMany().HasForeignKey(c => c.CourseId);
+        conversation.HasOne<Assignment>().WithMany().HasForeignKey(c => c.AssignmentId).OnDelete(DeleteBehavior.Cascade);
+        conversation.HasIndex(c => new { c.StudentId, c.CourseId }).IsUnique().HasFilter("\"AssignmentId\" IS NULL");
+        conversation.HasIndex(c => new { c.StudentId, c.CourseId, c.AssignmentId }).IsUnique();
+        conversation.Property(c => c.TurnCount).IsConcurrencyToken();
+        conversation.HasMany(c => c.Messages).WithOne().HasForeignKey(m => m.AIConversationId);
+        builder.Entity<AIMessage>().HasIndex(m => new { m.AIConversationId, m.Turn, m.IsAssistant }).IsUnique();
+        builder.Entity<AIMessage>().Property(m => m.Content).HasMaxLength(6000);
+        builder.Entity<AIMessage>().Property(m => m.NextStep).HasMaxLength(1000);
     }
 }

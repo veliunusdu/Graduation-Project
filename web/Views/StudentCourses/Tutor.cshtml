@@ -1,7 +1,37 @@
-@model HomeworkPlatform.Web.Controllers.StudentCoursesController.TutorResponse
+@model HomeworkPlatform.Web.Controllers.StudentCoursesController.TutorPage
 @{ViewData["Title"]="AI Tutor";var sources=ViewData["Sources"] as IReadOnlyList<HomeworkPlatform.Web.Controllers.StudentCoursesController.CourseSource> ?? [];var id=ViewData["CourseId"] as int? ?? 0;}
 <div class="ep-teacher-heading"><div><span class="ep-eyebrow">@ViewData["CourseName"]</span><h1>AI Tutor</h1><p>Learning guidance based first on course sources, then labelled shared or web sources only when teachers allow them.</p></div></div>
-@if(ViewData["Question"] is string question){<div class="ep-rag-question"><span>Your question</span><p>@question</p></div>}
-<div class="ep-form-card"><p class="ep-student-requirements">@Model.Explanation</p><div class="ep-feedback"><strong>Next step</strong><div>@Model.NextStep</div></div></div>
-@if(Model.Citations?.Count>0){<h2 class="h6 mt-4 mb-3">Sources used</h2>@foreach(var key in Model.Citations.Distinct()){var index=int.TryParse(key.TrimStart('s'),out var number)?number-1:-1;if(index>=0 && index<sources.Count){<partial name="_CourseSourceCard" model="sources[index]" />}}}
-<section class="ep-card p-4 mt-4"><h2 class="h6 mb-3">Ask another question</h2><partial name="_CourseQuestionForm" model="id" /></section>
+@if (Model.History.Count > 0)
+{
+    <section aria-label="Recent conversation" class="mb-4">
+        @foreach (var message in Model.History)
+        {
+            <div class="ep-rag-question">
+                <span>@(message.IsAssistant ? "AI Tutor" : "Your question")</span>
+                <p class="ep-student-requirements">@message.Content</p>
+                @if (!string.IsNullOrEmpty(message.NextStep))
+                {
+                    <div class="ep-feedback"><strong>Next step</strong><div>@message.NextStep</div></div>
+                }
+            </div>
+        }
+    </section>
+}
+@if (Model.Reply is { } reply)
+{
+    <div class="ep-rag-question"><span>Your question</span><p>@ViewData["Question"]</p></div>
+    <div class="ep-form-card"><p class="ep-student-requirements">@reply.Explanation</p><div class="ep-feedback"><strong>Next step</strong><div>@reply.NextStep</div></div></div>
+    @if (reply.Citations?.Count > 0)
+    {
+        <h2 class="h6 mt-4 mb-3">Sources used</h2>
+        @foreach (var key in reply.Citations.Distinct())
+        {
+            var index = int.TryParse(key.TrimStart('s'), out var number) ? number - 1 : -1;
+            if (index >= 0 && index < sources.Count)
+            {
+                <partial name="_CourseSourceCard" model="sources[index]" />
+            }
+        }
+    }
+}
+<section class="ep-card p-4 mt-4"><partial name="_CourseQuestionForm" model="id" /></section>
