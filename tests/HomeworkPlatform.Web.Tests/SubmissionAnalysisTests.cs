@@ -45,6 +45,8 @@ public class SubmissionAnalysisTests
             using var payload = JsonDocument.Parse(body);
             var root = payload.RootElement;
             Assert.Equal(id, root.GetProperty("submission_id").GetInt32());
+            Assert.Equal(new[] { "requirement", "code_review", "security", "judge", "feedback" },
+                root.GetProperty("requested_agents").EnumerateArray().Select(agent => agent.GetString()));
             var assignment = root.GetProperty("assignment");
             Assert.Equal(fixture.AssignmentAId, assignment.GetProperty("assignment_id").GetInt32());
             Assert.Equal(fixture.CourseAId, assignment.GetProperty("course_id").GetInt32());
@@ -61,8 +63,17 @@ public class SubmissionAnalysisTests
             releaseResponse.TrySetResult();
         }
 
-        await WaitForStatus(teacher, statusPage, "Completed");
-        Assert.Single(await fixture.ReadAsync(db => db.AIAnalyses.ToListAsync()));
+        var completed = await WaitForStatus(teacher, statusPage, "Completed");
+        Assert.Contains("Review the input handling.", completed);
+        Assert.Contains("project/main.cs:1", completed);
+        Assert.DoesNotContain("class Program {}", completed);
+        var saved = Assert.Single(await fixture.ReadAsync(db => db.AIAnalyses.Include(a => a.Findings).ToListAsync()));
+        Assert.Equal("qwen3:8b (sha256:test)", saved.ModelVersion);
+        Assert.Equal("Review the input handling.", saved.OverallSummary);
+        var finding = Assert.Single(saved.Findings);
+        Assert.Equal("validation", finding.Category);
+        Assert.Equal("needs_review", finding.Status);
+        Assert.Equal("project/main.cs:1", finding.Evidence);
         Assert.Null(await fixture.ReadAsync(db => db.Submissions
             .Where(s => s.Id == id).Select(s => s.TeacherGrade).SingleAsync()));
         var folder = Path.Combine(fixture.App.DirectoryPath, "SubmissionFiles");
@@ -73,6 +84,7 @@ public class SubmissionAnalysisTests
     [Theory]
     [InlineData("missing", "Failed", "endpoint is unavailable")]
     [InlineData("wrong-id", "Failed", "invalid analysis result")]
+    [InlineData("unknown-evidence", "Failed", "invalid analysis result")]
     [InlineData("partial", "Partial", "Some analysis agents did not complete")]
     public async Task IncompleteServiceOutcomesAreVisible(string outcome, string status, string message)
     {
@@ -87,6 +99,8 @@ public class SubmissionAnalysisTests
         var html = await WaitForStatus(teacher, $"/Assignments/SubmissionAnalysisStatus/{id}", status);
         Assert.Contains(message, html);
         Assert.Contains("Run analysis again", html);
+        var savedFindings = await fixture.ReadAsync(db => db.AIAnalysisFindings.CountAsync());
+        Assert.Equal(outcome == "partial" ? 1 : 0, savedFindings);
     }
 
     [Fact]
@@ -159,10 +173,31 @@ public class SubmissionAnalysisTests
                 {
                     new { agent_type = "requirement", status = "completed" },
                     new { agent_type = "code_review", status = "completed" },
-                    new { agent_type = "security", status = outcome == "partial" ? "failed" : "completed" }
+                    new { agent_type = "security", status = outcome == "partial" ? "failed" : "completed" },
+                    new { agent_type = "judge", status = outcome == "partial" ? "skipped" : "completed" },
+                    new { agent_type = "feedback", status = outcome == "partial" ? "skipped" : "completed" }
                 },
                 requirement_results = Array.Empty<object>(),
-                findings = Array.Empty<object>()
+                overall_summary = "Review the input handling.",
+                metadata = new { model_versions = new[] { new { name = "qwen3:8b", digest = "sha256:test" } } },
+                findings = new[]
+                {
+                    new
+                    {
+                        finding_id = "finding-1", agent_type = "requirement", category = "validation",
+                        severity = "low", status = "needs_review", requirement_id = "assignment-instructions",
+                        title = "Clarify input handling", description = "The method has no input.",
+                        evidence = new[]
+                        {
+                            new
+                            {
+                                file_path = outcome == "unknown-evidence" ? "project/absent.cs" : "project/main.cs",
+                                line_start = 1, line_end = 1, excerpt = "class Program {}"
+                            }
+                        },
+                        suggestion = "Document the expected input.", contributing_agents = new[] { "requirement" }
+                    }
+                }
             }), System.Text.Encoding.UTF8, "application/json")
         };
     }

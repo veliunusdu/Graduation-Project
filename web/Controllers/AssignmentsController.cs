@@ -388,7 +388,7 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
 
     private async Task<SubmissionAnalysisPanel> GetAnalysisPanelAsync(Submission submission, CancellationToken ct)
     {
-        var latest = await database.AIAnalyses.AsNoTracking().Where(a => a.SubmissionId == submission.Id)
+        var latest = await database.AIAnalyses.AsNoTracking().Include(a => a.Findings).Where(a => a.SubmissionId == submission.Id)
             .OrderByDescending(a => a.Id).FirstOrDefaultAsync(ct);
         return new(submission.Id, SubmissionAnalysisArchive.HasZip(submission), latest,
             latest != null && latest.SubmissionVersion != submission.UpdatedAt);
