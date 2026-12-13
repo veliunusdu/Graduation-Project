@@ -13,6 +13,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Assignment> Assignments => Set<Assignment>();
     public DbSet<StudentCourse> StudentCourses => Set<StudentCourse>();
     public DbSet<Submission> Submissions => Set<Submission>();
+    public DbSet<AIAnalysis> AIAnalyses => Set<AIAnalysis>();
     public DbSet<AIConversation> AIConversations => Set<AIConversation>();
     public DbSet<AIMessage> AIMessages => Set<AIMessage>();
 
@@ -55,6 +56,12 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<Submission>().HasOne(s => s.Assignment).WithMany().HasForeignKey(s => s.AssignmentId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Submission>().HasOne<ApplicationUser>().WithMany().HasForeignKey(s => s.StudentId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Submission>().HasIndex(s => new { s.AssignmentId, s.StudentId }).IsUnique();
+        var analysis = builder.Entity<AIAnalysis>();
+        analysis.HasOne(a => a.Submission).WithMany().HasForeignKey(a => a.SubmissionId).OnDelete(DeleteBehavior.Cascade);
+        analysis.HasIndex(a => a.SubmissionId).IsUnique()
+            .HasFilter($"\"Status\" IN ({(int)AnalysisStatus.Pending}, {(int)AnalysisStatus.Running})");
+        analysis.HasIndex(a => new { a.Status, a.StartedAt });
+        analysis.Property(a => a.ErrorCode).HasMaxLength(50);
         var conversation = builder.Entity<AIConversation>();
         conversation.HasOne<ApplicationUser>().WithMany().HasForeignKey(c => c.StudentId);
         conversation.HasOne<Course>().WithMany().HasForeignKey(c => c.CourseId);
