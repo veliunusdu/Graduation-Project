@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using HomeworkPlatform.Web.Services.AI;
 using HomeworkPlatform.Web.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -32,7 +33,7 @@ public class AssignmentAgentTests
         app.ConfigureServices = services => services.AddHttpClient<AIServiceClient>().ConfigurePrimaryHttpMessageHandler(() => handler));
 
     [Fact]
-    public async Task TeacherDraftUsesOwnCourseAndSaveMarksOnlyTheReturnedDraft()
+    public async Task TeacherDraftStaysUnpublishedUntilEditedAndPublishedOnce()
     {
         var handler = new Handler();
         using var f = await Fixture(handler);
@@ -43,31 +44,77 @@ public class AssignmentAgentTests
             title = "Primary keys",
             description = "Explain how a primary key identifies a row.",
             difficulty = "Intermediate",
+            learning_objectives = new[] { "Recognize keys." },
+            requirements = new[] { new { title = "Choose a key", description = "Explain your choice.", weight = 100 } },
+            rubric = new[] { new { criterion = "Correctness", description = "Unique key.", points = 100 } },
             source_ids = new[] { "c1" }
         }));
-        var draft = await FormClient.PostAsync(teacher, $"/Assignments/Draft?courseId={f.CourseAId}", new() { ["Topic"] = " Keys " }, $"/Assignments/Create?courseId={f.CourseAId}");
+        var createUrl = $"/Assignments/Create?courseId={f.CourseAId}";
+        var draft = await FormClient.PostAsync(teacher, $"/Assignments/Draft?courseId={f.CourseAId}", new()
+        {
+            ["Topic"] = " Keys ",
+            ["draftDifficulty"] = "Intermediate",
+            ["education_level"] = "University",
+            ["grade_level"] = "4"
+        }, createUrl);
         Assert.Equal(HttpStatusCode.OK, draft.StatusCode);
         var html = await draft.Content.ReadAsStringAsync();
         Assert.Contains("Primary keys", html);
         Assert.Contains("Explain how a primary key identifies a row.", html);
+        Assert.Contains("Recognize keys.", html);
+        Assert.Contains("Choose a key", html);
+        Assert.Contains("Correctness", html);
+        Assert.Contains("Publish assignment", html);
+        Assert.False(await f.ReadAsync(db => db.Assignments.AnyAsync(a => a.Title == "Primary keys")));
+        var draftToken = Regex.Match(html, "name=\"Draft[.]Token\"[^>]*value=\"([^\"]+)\"");
+        Assert.True(draftToken.Success);
         var request = Assert.Single(handler.Requests);
         Assert.Equal("/assignments/draft", request.Path);
         using var payload = JsonDocument.Parse(request.Body);
         Assert.Equal("Keys", payload.RootElement.GetProperty("topic").GetString());
-        Assert.Equal(f.CourseAId, payload.RootElement.GetProperty("context").GetProperty("course_id").GetInt32());
+        var context = payload.RootElement.GetProperty("context");
+        Assert.Equal(f.CourseAId, context.GetProperty("course_id").GetInt32());
+        Assert.Equal("HighSchool", context.GetProperty("education_level").GetString());
+        Assert.Equal(9, context.GetProperty("grade_level").GetInt32());
+        Assert.Equal("Intermediate", payload.RootElement.GetProperty("difficulty").GetString());
         Assert.DoesNotContain("qwen", request.Body);
         Assert.DoesNotContain("bge", request.Body);
 
-        var saved = await FormClient.PostAsync(teacher, $"/Assignments/Create?courseId={f.CourseAId}", new()
+        var publish = new Dictionary<string, string>
         {
-            ["Title"] = "Primary keys",
-            ["Description"] = "Explain how a primary key identifies a row.",
+            ["Draft.Token"] = WebUtility.HtmlDecode(draftToken.Groups[1].Value),
+            ["Title"] = "Primary keys and examples",
+            ["Description"] = "Include a concrete example.",
+            ["Draft.Difficulty"] = "Advanced",
+            ["Draft.LearningObjectives"] = "Compare candidate keys.",
+            ["Draft.Requirements[0].Title"] = "Compare keys",
+            ["Draft.Requirements[0].Description"] = "Compare two keys.",
+            ["Draft.Requirements[0].Weight"] = "90",
+            ["Draft.Rubric[0].Criterion"] = "Comparison",
+            ["Draft.Rubric[0].Description"] = "Explain both alternatives.",
+            ["Draft.Rubric[0].Points"] = "90",
             ["DueDate"] = "2026-12-01"
-        }, $"/Assignments/Create?courseId={f.CourseAId}");
+        };
+        var invalid = new Dictionary<string, string>(publish) { ["Draft.Rubric[0].Points"] = "0" };
+        Assert.Equal(HttpStatusCode.OK, (await FormClient.PostAsync(teacher, createUrl, invalid)).StatusCode);
+        Assert.False(await f.ReadAsync(db => db.Assignments.AnyAsync(a => a.Title == publish["Title"])));
+
+        var saved = await FormClient.PostAsync(teacher, createUrl, publish);
         Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
-        var assignment = await f.ReadAsync(db => db.Assignments.SingleAsync(a => a.Title == "Primary keys"));
+        var repeated = await FormClient.PostAsync(teacher, createUrl, publish);
+        Assert.Equal(saved.Headers.Location, repeated.Headers.Location);
+        var assignment = await f.ReadAsync(db => db.Assignments.Include(a => a.Requirements)
+            .Include(a => a.RubricCriteria).SingleAsync(a => a.Title == publish["Title"]));
         Assert.True(assignment.CreatedByAI);
-        Assert.Equal(HomeworkPlatform.Web.Models.Domain.Difficulty.Intermediate, assignment.Difficulty);
+        Assert.Equal(HomeworkPlatform.Web.Models.Domain.Difficulty.Advanced, assignment.Difficulty);
+        Assert.Equal("Compare candidate keys.", assignment.LearningObjectives);
+        Assert.Equal(90, Assert.Single(assignment.Requirements).Weight);
+        Assert.Equal(90, Assert.Single(assignment.RubricCriteria).Points);
+        using var student = await f.StudentAsync();
+        var published = await student.GetStringAsync($"/StudentWork/Details/{assignment.Id}");
+        Assert.Contains("Compare candidate keys.", published);
+        Assert.Contains("Compare two keys.", published);
+        Assert.Contains("Explain both alternatives.", published);
     }
 
     [Fact]

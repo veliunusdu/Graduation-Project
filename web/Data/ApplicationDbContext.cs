@@ -32,10 +32,19 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<CourseMaterial>().Property(m => m.IsShared).HasDefaultValue(false);
         builder.Entity<Course>().HasOne<ApplicationUser>().WithMany().HasForeignKey(c => c.TeacherId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Assignment>().HasOne(a => a.Course).WithMany().HasForeignKey(a => a.CourseId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<Assignment>().HasIndex(a => a.AIDraftId).IsUnique();
         builder.Entity<Assignment>().ToTable("Assignments", t => t.HasCheckConstraint("CK_Assignments_Difficulty", "Difficulty BETWEEN 0 AND 2"));
         builder.Entity<AssignmentAttachment>().HasOne(a => a.Assignment).WithMany(a => a.Attachments).HasForeignKey(a => a.AssignmentId).OnDelete(DeleteBehavior.Cascade);
         builder.Entity<AssignmentRequirement>().HasOne(r => r.Assignment).WithMany(a => a.Requirements).HasForeignKey(r => r.AssignmentId).OnDelete(DeleteBehavior.Cascade);
         builder.Entity<AssignmentRequirement>().HasIndex(r => new { r.AssignmentId, r.Order }).IsUnique();
+        var rubric = builder.Entity<AssignmentRubricCriterion>();
+        rubric.ToTable("AssignmentRubricCriteria", table =>
+            table.HasCheckConstraint("CK_Rubric_Points", "Points BETWEEN 1 AND 100"));
+        rubric.Property(r => r.Criterion).HasMaxLength(200);
+        rubric.Property(r => r.Description).HasMaxLength(1000);
+        rubric.HasIndex(r => new { r.AssignmentId, r.Order }).IsUnique();
+        builder.Entity<Assignment>().HasMany(a => a.RubricCriteria).WithOne()
+            .HasForeignKey(r => r.AssignmentId).OnDelete(DeleteBehavior.Cascade);
         builder.Entity<AssignmentRequirement>().ToTable("AssignmentRequirements", t => {
             t.HasCheckConstraint("CK_Requirements_Weight", "Weight BETWEEN 1 AND 100");
             t.HasCheckConstraint("CK_Requirements_Order", "\"Order\" BETWEEN 1 AND 100");
