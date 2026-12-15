@@ -1,0 +1,36 @@
+@model HomeworkPlatform.Web.Models.Domain.Assignment
+
+@if (Model.CreatedByAI)
+{
+    <p><strong>Difficulty</strong> @Model.Difficulty</p>
+}
+@if (!string.IsNullOrWhiteSpace(Model.LearningObjectives))
+{
+    <h3 class="h6">Learning objectives</h3>
+    <ul>
+        @foreach (var objective in Model.LearningObjectives.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            <li>@objective</li>
+        }
+    </ul>
+}
+@if (Model.Requirements.Count > 0)
+{
+    <h3 class="h6">Assignment requirements</h3>
+    <ol>
+        @foreach (var requirement in Model.Requirements.OrderBy(r => r.Order))
+        {
+            <li><strong>@requirement.Title</strong> (weight @requirement.Weight)<div>@requirement.Description</div></li>
+        }
+    </ol>
+}
+@if (Model.RubricCriteria.Count > 0)
+{
+    <h3 class="h6">Grading rubric</h3>
+    <ul>
+        @foreach (var criterion in Model.RubricCriteria.OrderBy(r => r.Order))
+        {
+            <li><strong>@criterion.Criterion</strong> (@criterion.Points pts)<div>@criterion.Description</div></li>
+        }
+    </ul>
+}

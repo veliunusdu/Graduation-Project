@@ -11,5 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="../../samples/week3-course-enrollment/test-data.json" Link="TestData/week3-test-data.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../samples/week12-demo/positive-scores-notes.txt" Link="TestData/week12/positive-scores-notes.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../samples/week12-demo/positive-scores-submission.zip" Link="TestData/week12/positive-scores-submission.zip" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

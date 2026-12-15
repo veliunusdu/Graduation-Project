@@ -31,10 +31,7 @@
     else if (controller == "StudentCourses") {
         targetController = "StudentCourses"; label = "Back to courses";
         if (action == "Index") { targetController = "Student"; label = "Back to dashboard"; }
-        else if (action is "Tutor" or "SearchSources") {
-            if (ViewData["AssignmentId"] is int backAssignmentId) { targetController = "StudentWork"; targetAction = "Details"; targetId = backAssignmentId; label = "Back to assignment"; }
-            else { targetAction = "Details"; targetId = ViewData["CourseId"] as int? ?? (model as int?) ?? routeId; label = "Back to course"; }
-        }
+        else if (action is "Tutor" or "SearchSources") { targetAction = "Details"; targetId = ViewData["CourseId"] as int? ?? (model as int?) ?? routeId; label = "Back to course"; }
     }
     else if (controller == "StudentWork") {
         targetController = "StudentWork"; label = "Back to assignments";

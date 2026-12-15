@@ -13,7 +13,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Assignment> Assignments => Set<Assignment>();
     public DbSet<StudentCourse> StudentCourses => Set<StudentCourse>();
     public DbSet<Submission> Submissions => Set<Submission>();
-    public DbSet<TutorTurn> TutorTurns => Set<TutorTurn>();
+    public DbSet<AIAnalysis> AIAnalyses => Set<AIAnalysis>();
+    public DbSet<AIAnalysisFinding> AIAnalysisFindings => Set<AIAnalysisFinding>();
+    public DbSet<AIConversation> AIConversations => Set<AIConversation>();
+    public DbSet<AIMessage> AIMessages => Set<AIMessage>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -31,10 +34,19 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<CourseMaterial>().Property(m => m.IsShared).HasDefaultValue(false);
         builder.Entity<Course>().HasOne<ApplicationUser>().WithMany().HasForeignKey(c => c.TeacherId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Assignment>().HasOne(a => a.Course).WithMany().HasForeignKey(a => a.CourseId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<Assignment>().HasIndex(a => a.AIDraftId).IsUnique();
         builder.Entity<Assignment>().ToTable("Assignments", t => t.HasCheckConstraint("CK_Assignments_Difficulty", "Difficulty BETWEEN 0 AND 2"));
         builder.Entity<AssignmentAttachment>().HasOne(a => a.Assignment).WithMany(a => a.Attachments).HasForeignKey(a => a.AssignmentId).OnDelete(DeleteBehavior.Cascade);
         builder.Entity<AssignmentRequirement>().HasOne(r => r.Assignment).WithMany(a => a.Requirements).HasForeignKey(r => r.AssignmentId).OnDelete(DeleteBehavior.Cascade);
         builder.Entity<AssignmentRequirement>().HasIndex(r => new { r.AssignmentId, r.Order }).IsUnique();
+        var rubric = builder.Entity<AssignmentRubricCriterion>();
+        rubric.ToTable("AssignmentRubricCriteria", table =>
+            table.HasCheckConstraint("CK_Rubric_Points", "Points BETWEEN 1 AND 100"));
+        rubric.Property(r => r.Criterion).HasMaxLength(200);
+        rubric.Property(r => r.Description).HasMaxLength(1000);
+        rubric.HasIndex(r => new { r.AssignmentId, r.Order }).IsUnique();
+        builder.Entity<Assignment>().HasMany(a => a.RubricCriteria).WithOne()
+            .HasForeignKey(r => r.AssignmentId).OnDelete(DeleteBehavior.Cascade);
         builder.Entity<AssignmentRequirement>().ToTable("AssignmentRequirements", t => {
             t.HasCheckConstraint("CK_Requirements_Weight", "Weight BETWEEN 1 AND 100");
             t.HasCheckConstraint("CK_Requirements_Order", "\"Order\" BETWEEN 1 AND 100");
@@ -45,34 +57,37 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<Submission>().HasOne(s => s.Assignment).WithMany().HasForeignKey(s => s.AssignmentId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Submission>().HasOne<ApplicationUser>().WithMany().HasForeignKey(s => s.StudentId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Submission>().HasIndex(s => new { s.AssignmentId, s.StudentId }).IsUnique();
-        builder.Entity<TutorTurn>().HasOne<ApplicationUser>().WithMany().HasForeignKey(t => t.StudentId).OnDelete(DeleteBehavior.Restrict);
-        builder.Entity<TutorTurn>().HasOne(t => t.Course).WithMany().HasForeignKey(t => t.CourseId).OnDelete(DeleteBehavior.Cascade);
-        builder.Entity<TutorTurn>().HasOne(t => t.Assignment).WithMany().HasForeignKey(t => t.AssignmentId).OnDelete(DeleteBehavior.Cascade);
-        builder.Entity<TutorTurn>().Property(t => t.CitationsJson).HasDefaultValue("[]");
-        builder.Entity<TutorTurn>().ToTable("TutorTurns", t =>
-        {
-            t.HasCheckConstraint("CK_TutorTurns_Sequence", "Sequence >= 1");
-            t.HasCheckConstraint("CK_TutorTurns_Status", "Status IN ('answered', 'no_source', 'guidance_only')");
-        });
-        builder.Entity<TutorTurn>()
-            .HasIndex(t => new { t.StudentId, t.CourseId, t.Sequence })
-            .IsUnique()
-            .HasFilter("\"AssignmentId\" IS NULL")
-            .HasDatabaseName("IX_TutorTurns_CourseScope_Sequence");
-        builder.Entity<TutorTurn>()
-            .HasIndex(t => new { t.StudentId, t.CourseId, t.SubmissionId })
-            .IsUnique()
-            .HasFilter("\"AssignmentId\" IS NULL")
-            .HasDatabaseName("IX_TutorTurns_CourseScope_SubmissionId");
-        builder.Entity<TutorTurn>()
-            .HasIndex(t => new { t.StudentId, t.CourseId, t.AssignmentId, t.Sequence })
-            .IsUnique()
-            .HasFilter("\"AssignmentId\" IS NOT NULL")
-            .HasDatabaseName("IX_TutorTurns_AssignmentScope_Sequence");
-        builder.Entity<TutorTurn>()
-            .HasIndex(t => new { t.StudentId, t.CourseId, t.AssignmentId, t.SubmissionId })
-            .IsUnique()
-            .HasFilter("\"AssignmentId\" IS NOT NULL")
-            .HasDatabaseName("IX_TutorTurns_AssignmentScope_SubmissionId");
+        var analysis = builder.Entity<AIAnalysis>();
+        analysis.HasOne(a => a.Submission).WithMany().HasForeignKey(a => a.SubmissionId).OnDelete(DeleteBehavior.Cascade);
+        analysis.HasIndex(a => a.SubmissionId).IsUnique()
+            .HasFilter($"\"Status\" IN ({(int)AnalysisStatus.Pending}, {(int)AnalysisStatus.Running})");
+        analysis.HasIndex(a => new { a.Status, a.StartedAt });
+        analysis.HasIndex(a => new { a.SubmissionId, a.SubmissionVersion, a.Id });
+        analysis.Property(a => a.ErrorCode).HasMaxLength(50);
+        analysis.Property(a => a.OverallSummary).HasMaxLength(6000);
+        analysis.Property(a => a.ModelVersion).HasMaxLength(2048);
+        var finding = builder.Entity<AIAnalysisFinding>();
+        finding.HasOne(f => f.Analysis).WithMany(a => a.Findings).HasForeignKey(f => f.AIAnalysisId).OnDelete(DeleteBehavior.Cascade);
+        finding.HasIndex(f => new { f.AIAnalysisId, f.FindingId }).IsUnique();
+        finding.Property(f => f.FindingId).HasMaxLength(100);
+        finding.Property(f => f.AgentType).HasMaxLength(30);
+        finding.Property(f => f.Category).HasMaxLength(50);
+        finding.Property(f => f.Severity).HasMaxLength(10);
+        finding.Property(f => f.Status).HasMaxLength(30);
+        finding.Property(f => f.Title).HasMaxLength(200);
+        finding.Property(f => f.Description).HasMaxLength(6000);
+        finding.Property(f => f.Evidence).HasMaxLength(5000);
+        finding.Property(f => f.Suggestion).HasMaxLength(4000);
+        var conversation = builder.Entity<AIConversation>();
+        conversation.HasOne<ApplicationUser>().WithMany().HasForeignKey(c => c.StudentId);
+        conversation.HasOne<Course>().WithMany().HasForeignKey(c => c.CourseId);
+        conversation.HasOne<Assignment>().WithMany().HasForeignKey(c => c.AssignmentId).OnDelete(DeleteBehavior.Cascade);
+        conversation.HasIndex(c => new { c.StudentId, c.CourseId }).IsUnique().HasFilter("\"AssignmentId\" IS NULL");
+        conversation.HasIndex(c => new { c.StudentId, c.CourseId, c.AssignmentId }).IsUnique();
+        conversation.Property(c => c.TurnCount).IsConcurrencyToken();
+        conversation.HasMany(c => c.Messages).WithOne().HasForeignKey(m => m.AIConversationId);
+        builder.Entity<AIMessage>().HasIndex(m => new { m.AIConversationId, m.Turn, m.IsAssistant }).IsUnique();
+        builder.Entity<AIMessage>().Property(m => m.Content).HasMaxLength(6000);
+        builder.Entity<AIMessage>().Property(m => m.NextStep).HasMaxLength(1000);
     }
 }

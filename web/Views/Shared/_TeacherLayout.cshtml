@@ -19,6 +19,7 @@
 <a class="@Active("Courses")" asp-controller="Courses" asp-action="Index"><partial name="_EduPilotIcon" model='@("book")' />Courses</a>
 <a class="@Active("Assignments")" asp-controller="Assignments" asp-action="Index"><partial name="_EduPilotIcon" model='@("file")' />Assignments</a>
 <a class="@Active("Teacher", "Submissions")" asp-controller="Teacher" asp-action="Submissions"><partial name="_EduPilotIcon" model='@("check")' />Assignments submitted</a>
+<a class="@Active("Teacher", "Analytics")" asp-controller="Teacher" asp-action="Analytics"><partial name="_EduPilotIcon" model='@("progress")' />Analytics</a>
 <a class="@Active("AIStatus")" asp-controller="AIStatus" asp-action="Index"><partial name="_EduPilotIcon" model='@("sparkles")' />Check AI service connection</a>
 </nav>
 <div class="ep-sidebar-bottom">@await Component.InvokeAsync("TeacherProfile")

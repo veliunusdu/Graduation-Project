@@ -1,66 +1,32 @@
 using System.Security.Claims;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Data.Sqlite;
 using HomeworkPlatform.Web.Data;
 using HomeworkPlatform.Web.Models.Domain;
 using HomeworkPlatform.Web.Security;
-using HomeworkPlatform.Web.Services;
 using HomeworkPlatform.Web.Services.AI;
+using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
-
 namespace HomeworkPlatform.Web.Controllers;
-
 [Authorize(Roles = AppRoles.Student)]
-public class StudentCoursesController(
-    ApplicationDbContext database,
-    AIServiceClient ai,
-    IOptions<AIServiceOptions> options,
-    StudentPanelReader panel,
-    TutorConversationService tutorHistory) : Controller
+public class StudentCoursesController(ApplicationDbContext database, AIServiceClient ai, IOptions<AIServiceOptions> options, HomeworkPlatform.Web.Services.StudentPanelReader panel) : Controller
 {
     private string UserId => User.FindFirstValue(ClaimTypes.NameIdentifier)!;
     private IQueryable<Course> Enrolled => database.Courses.Where(c => c.IsActive &&
         database.StudentCourses.Any(e => e.CourseId == c.Id && e.StudentId == UserId));
-
     [HttpGet] public async Task<IActionResult> Index() => View(await panel.Courses(UserId));
-
-    [HttpGet]
-    public async Task<IActionResult> Details([FromRoute] int id, CancellationToken ct)
+    [HttpGet] public async Task<IActionResult> Details([FromRoute] int id)
     {
-        var course = await Enrolled.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
+        var course = await Enrolled.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id);
         if (course == null) return NotFound();
         var card = (await panel.Courses(UserId)).SingleOrDefault(c => c.Course.Id == id);
         if (card == null) return NotFound();
-        var materials = await database.CourseMaterials.AsNoTracking().Where(m => m.CourseId == id).OrderBy(m => m.OriginalFileName).ToListAsync(ct);
-        ViewData["TutorTurnCount"] = await tutorHistory.GetTurnCountAsync(UserId, id, null, ct);
+        var materials = await database.CourseMaterials.AsNoTracking().Where(m => m.CourseId == id).OrderBy(m => m.OriginalFileName).ToListAsync();
         return View(new HomeworkPlatform.Web.Models.StudentCourseDetailViewModel(card, materials, (await panel.Assignments(UserId)).Where(a => a.Assignment.CourseId == id).ToList()));
     }
-
-    [HttpGet]
-    public async Task<IActionResult> Tutor([FromRoute] int id, int? assignmentId = null, CancellationToken ct = default)
-    {
-        var course = await Enrolled.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
-        if (course == null) return NotFound();
-
-        Assignment? assignment = null;
-        if (assignmentId.HasValue)
-        {
-            assignment = await LoadAuthorizedAssignmentAsync(id, assignmentId.Value, ct);
-            if (assignment == null) return NotFound();
-            ViewData["AssignmentId"] = assignment.Id;
-        }
-
-        ViewData["CourseId"] = id;
-        ViewData["CourseName"] = course.Name;
-        var model = await tutorHistory.BuildConversationViewModelAsync(UserId, course, assignment, null, null, ct);
-        return View("Tutor", model);
-    }
-
-    private Task<Assignment?> LoadAuthorizedAssignmentAsync(int courseId, int assignmentId, CancellationToken ct) =>
-        database.Assignments.AsNoTracking().SingleOrDefaultAsync(a =>
-            a.Id == assignmentId && a.CourseId == courseId && a.Course.IsActive
-            && database.StudentCourses.Any(e => e.CourseId == a.CourseId && e.StudentId == UserId), ct);
 
     private IActionResult AIUnavailable(int courseId, string message, int status = 502)
     {
@@ -76,8 +42,6 @@ public class StudentCoursesController(
     public record CourseSource(string FileName, int PageNumber, string Text)
     {
         public int MaterialId { get; init; }
-        public int? SharedMaterialId { get; init; }
-        public int? OriginCourseId { get; init; }
         public string ChunkId { get; init; } = "";
         public double Similarity { get; init; }
         public string SourceType { get; init; } = "course";
@@ -93,22 +57,127 @@ public class StudentCoursesController(
     public record TutorSource(string SourceId, string Text, string SourceType, string? Title, string? Url);
     public record TutorContext(int CourseId, string EducationLevel, int GradeLevel);
     public record TutorAssignmentContext(int AssignmentId, string Title, string Description);
-    public record TutorRequest(
-        string Question,
-        TutorContext Context,
-        List<TutorSource> Sources,
-        TutorAssignmentContext? Assignment,
-        List<TutorHistoryTurn> History);
+    public record TutorHistoryMessage(string Role, string Content);
+    public record TutorRequest(string Question, TutorContext Context, List<TutorSource> Sources,
+        TutorAssignmentContext? Assignment, List<TutorHistoryMessage> ConversationHistory);
     public record TutorResponse(string Status, string Explanation, string NextStep, List<string>? Citations);
+    public record TutorPage(IReadOnlyList<AIMessage> History, TutorResponse? Reply);
+
+    private IQueryable<AIConversation> Conversations(int courseId, int? assignmentId) =>
+        database.AIConversations.Where(c => c.StudentId == UserId && c.CourseId == courseId &&
+            c.AssignmentId == assignmentId);
+
+    private IQueryable<AIMessage> RecentMessages(int conversationId) =>
+        database.AIMessages.AsNoTracking().Where(m => m.AIConversationId == conversationId)
+            .OrderByDescending(m => m.Turn).ThenByDescending(m => m.IsAssistant);
+
+    [HttpGet]
+    public async Task<IActionResult> TutorHistory([FromRoute] int id, int? assignmentId, CancellationToken ct)
+    {
+        var course = await Enrolled.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
+        if (course == null || (assignmentId.HasValue &&
+            !await database.Assignments.AnyAsync(a => a.Id == assignmentId && a.CourseId == id, ct)))
+            return NotFound();
+
+        var conversation = await Conversations(id, assignmentId).AsNoTracking().SingleOrDefaultAsync(ct);
+        var history = conversation == null ? [] : await RecentMessages(conversation.Id).Take(40).ToListAsync(ct);
+        history.Reverse();
+        ViewData["CourseId"] = id;
+        ViewData["CourseName"] = course.Name;
+        ViewData["AssignmentId"] = assignmentId;
+        ViewData["TutorTurn"] = conversation?.TurnCount ?? 0;
+        return View("Tutor", new TutorPage(history, null));
+    }
+
+    private static readonly Regex[] ExplicitFollowUpPatterns =
+    [
+        new(@"\b(ilk|birinci|ikinci|ucuncu|dorduncu|besinci|son|onceki|yukaridaki|bahsettigin|soyledigin|anlattigin|verdigin|bu)\s+(yontem|adim|tur|ornek|madde|kisim|bolum|kavram|secenek|formul|kural|yaklasim|durum|fark|nokta|cevap|yanit|aciklama)[a-z]*\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)),
+        new(@"\b(bunu|bununla|bunlari|bunlarin|sunu|sunlari|az once|onceki|yukarida|yukaridaki|bahsettigin|soyledigin|anlattigin|dedigin|verdigin|devamini|devam et)\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)),
+        new(@"\b(biraz daha|daha fazla|ornekler misin|ornekle acikla|ornekle anlat|tekrar acikla|tekrar anlat)\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)),
+        new(@"\b(first|second|third|fourth|last|previous|above|earlier|that|this)\s+(method|step|type|example|point|part|option|approach|item|formula|rule|explanation|answer)s?\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)),
+        new(@"\b(explain|elaborate|clarify|expand)\s+(it|that|this|further|more)\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)),
+        new(@"\b(what you mentioned|you just mentioned|from earlier|another example|more examples?)\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200))
+    ];
+
+    private static bool IsExplicitFollowUpQuestion(string question)
+    {
+        if (string.IsNullOrWhiteSpace(question)) return false;
+        var normalized = NormalizeForFollowUpMatch(question);
+        foreach (var pattern in ExplicitFollowUpPatterns)
+            if (pattern.IsMatch(normalized)) return true;
+        return false;
+    }
+
+    private static string NormalizeForFollowUpMatch(string value)
+    {
+        var nfkc = value.Normalize(NormalizationForm.FormKC);
+        var builder = new StringBuilder(nfkc.Length);
+        foreach (var ch in nfkc)
+        {
+            switch (ch)
+            {
+                case 'İ' or 'I' or 'ı' or 'i': builder.Append('i'); break;
+                case 'Ğ' or 'ğ': builder.Append('g'); break;
+                case 'Ü' or 'ü': builder.Append('u'); break;
+                case 'Ş' or 'ş': builder.Append('s'); break;
+                case 'Ö' or 'ö': builder.Append('o'); break;
+                case 'Ç' or 'ç': builder.Append('c'); break;
+                case '\u0307': break;
+                default: builder.Append(char.ToLowerInvariant(ch)); break;
+            }
+        }
+        return builder.ToString();
+    }
+
+    private static string TruncateChars(string value, int maxChars)
+    {
+        if (maxChars <= 0 || string.IsNullOrEmpty(value)) return "";
+        if (value.Length <= maxChars) return value;
+        var length = char.IsHighSurrogate(value[maxChars - 1]) ? maxChars - 1 : maxChars;
+        return length > 0 ? value[..length] : "";
+    }
+
+    private static string BuildRetrievalQuestion(string question, Assignment? assignment)
+    {
+        if (assignment == null) return question;
+        var userQuestion = TruncateChars(question, 1800);
+        var description = TruncateChars(assignment.Description, 1800);
+        return $"{userQuestion}\n\nAssignment title: {assignment.Title}\nAssignment requirements: {description}";
+    }
+
+    private static string BuildMaterialRetrievalQuestion(string question, Assignment? assignment, string? previousStudentQuestion)
+    {
+        if (string.IsNullOrWhiteSpace(previousStudentQuestion) || !IsExplicitFollowUpQuestion(question))
+            return BuildRetrievalQuestion(question, assignment);
+
+        var prior = TruncateChars(previousStudentQuestion.Trim(), 400);
+        if (assignment == null)
+        {
+            var userQuestion = TruncateChars(question, 3400);
+            return $"{userQuestion}\n\nPrevious question: {prior}";
+        }
+
+        var assignmentQuestion = TruncateChars(question, 1500);
+        var title = TruncateChars(assignment.Title, 200);
+        var description = TruncateChars(assignment.Description, 1700);
+        return $"{assignmentQuestion}\n\nPrevious question: {prior}\n\nAssignment title: {title}\nAssignment requirements: {description}";
+    }
+
+    private static bool IsSafeWebUrl(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri)
+        && uri.Scheme is "http" or "https"
+        && !string.IsNullOrWhiteSpace(uri.Host)
+        && string.IsNullOrEmpty(uri.UserInfo);
 
     [HttpPost]
-    public async Task<IActionResult> SearchSources(
-        [FromRoute] int id,
-        string? question,
-        CancellationToken ct,
-        bool tutor = false,
-        int? assignmentId = null,
-        string? submissionId = null)
+    public async Task<IActionResult> SearchSources([FromRoute] int id, string? question, CancellationToken ct,
+        bool tutor = false, int? assignmentId = null, int? tutorTurn = null)
     {
         var course = await Enrolled.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
         if (course == null) return NotFound();
@@ -122,51 +191,31 @@ public class StudentCoursesController(
         Assignment? assignment = null;
         if (assignmentId.HasValue)
         {
-            assignment = await LoadAuthorizedAssignmentAsync(id, assignmentId.Value, ct);
+            assignment = await database.Assignments.AsNoTracking().SingleOrDefaultAsync(a =>
+                a.Id == assignmentId && a.CourseId == id && a.Course.IsActive
+                && database.StudentCourses.Any(e => e.CourseId == a.CourseId && e.StudentId == UserId), ct);
             if (assignment == null) return NotFound();
             ViewData["AssignmentId"] = assignment.Id;
         }
-
-        string effectiveSubmissionId = "";
-        int expectedSequence = 1;
-        string? previousStudentQuestion = null;
-        List<TutorHistoryTurn> history = [];
-
-        if (tutor)
-        {
-            var clientSubmissionId = submissionId?.Trim();
-            if (!string.IsNullOrEmpty(clientSubmissionId))
-            {
-                if (clientSubmissionId.Length > 64)
-                    return AIUnavailable(id, "Invalid submission identifier.", 400);
-                if (await tutorHistory.HasSubmissionAsync(UserId, id, assignment?.Id, clientSubmissionId, ct))
-                    return RedirectToAction(nameof(Tutor), new { id, assignmentId = assignment?.Id });
-                effectiveSubmissionId = clientSubmissionId;
-            }
-            else
-            {
-                effectiveSubmissionId = Guid.NewGuid().ToString("N");
-            }
-
-            var existingTurns = await tutorHistory.GetTurnsAsync(UserId, id, assignment?.Id, ct);
-            expectedSequence = (existingTurns.LastOrDefault()?.Sequence ?? 0) + 1;
-            previousStudentQuestion = existingTurns.LastOrDefault()?.Question;
-            history = TutorConversationService.BuildHistory(existingTurns);
-        }
-
         var readyCount = await database.CourseMaterials.CountAsync(m => m.CourseId == id && m.Status == MaterialStatus.Ready, ct);
         ViewData["ReadyMaterialCount"] = readyCount;
-        if (!tutor && readyCount == 0)
+        if (readyCount == 0 && !tutor)
         {
             if (!await Enrolled.AnyAsync(c => c.Id == id, ct)) return NotFound();
             return View("SearchSources", new List<CourseSource>());
         }
 
-        var baseRetrievalQuestion = TutorConversationService.BuildBaseRetrievalQuestion(question, assignment);
-        var materialRetrievalQuestion = tutor
-            ? TutorConversationService.BuildMaterialRetrievalQuestion(question, assignment, previousStudentQuestion)
-            : baseRetrievalQuestion;
+        var conversation = tutor ? await Conversations(id, assignmentId).SingleOrDefaultAsync(ct) : null;
+        if (tutor && tutorTurn.HasValue && tutorTurn != (conversation?.TurnCount ?? 0))
+            return AIUnavailable(id, "This conversation has newer messages. Reopen it before asking again.", 409);
+        var history = conversation == null ? [] : await RecentMessages(conversation.Id).Take(40).ToListAsync(ct);
+        history.Reverse();
 
+        var retrievalQuestion = BuildRetrievalQuestion(question, assignment);
+        var previousStudentQuestion = history.LastOrDefault(m => !m.IsAssistant)?.Content;
+        var materialRetrievalQuestion = tutor
+            ? BuildMaterialRetrievalQuestion(question, assignment, previousStudentQuestion)
+            : retrievalQuestion;
         var sources = new List<CourseSource>();
         if (readyCount > 0)
         {
@@ -225,8 +274,6 @@ public class StudentCoursesController(
                         var access = allowedShared[hit.Metadata!.MaterialId];
                         return new CourseSource(access.FileName, hit.Metadata.PageNumber, hit.Text)
                         {
-                            SharedMaterialId = access.Id,
-                            OriginCourseId = access.CourseId,
                             ChunkId = hit.Metadata.ChunkId,
                             Similarity = hit.Score,
                             SourceType = "shared",
@@ -238,14 +285,14 @@ public class StudentCoursesController(
         if (tutor && sources.Count == 0 && course.AllowWebSearch)
         {
             var web = await ai.PostJsonAsync<WebSearchRequest, WebSearchResponse>(
-                "web/search", new(baseRetrievalQuestion), ct);
+                "web/search", new(retrievalQuestion), ct);
             if (!web.Success || web.Data?.Results is null)
                 return AIUnavailable(id, "Web sources could not be searched right now. Please try again later.");
             sources = web.Data.Results
                 .Where(hit => hit.SourceType == "web"
                     && !string.IsNullOrWhiteSpace(hit.Title) && hit.Title.Length <= 300
                     && !string.IsNullOrWhiteSpace(hit.Text) && hit.Text.Length <= 2000
-                    && TutorConversationService.IsSafeWebUrl(hit.Url)
+                    && IsSafeWebUrl(hit.Url)
                     && double.IsFinite(hit.Score) && hit.Score >= 0 && hit.Score <= 1)
                 .OrderByDescending(hit => hit.Score).Take(3)
                 .Select((hit, index) => new CourseSource(hit.Title, 0, hit.Text)
@@ -260,86 +307,61 @@ public class StudentCoursesController(
         if (!await Enrolled.AnyAsync(c => c.Id == id, ct)) return NotFound();
         ViewData["CourseId"] = id;
         if (!tutor) return View(sources);
-
         course = await Enrolled.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
         if (course == null) return NotFound();
-        if (assignment != null)
-        {
-            assignment = await LoadAuthorizedAssignmentAsync(id, assignment.Id, ct);
-            if (assignment == null) return NotFound();
-        }
-
         var tutorSources = sources.Select((source, index) => new TutorSource(
-            $"s{index + 1}", source.Text, source.SourceType,
+            $"s{index+1}", source.Text, source.SourceType,
             source.SourceType is "web" or "shared" ? source.FileName : null, source.Url)).ToList();
         var tutorAssignment = assignment == null ? null : new TutorAssignmentContext(
             assignment.Id,
             assignment.Title,
             assignment.Description.Length > 4000 ? assignment.Description[..4000] : assignment.Description);
+        var tutorHistory = history.TakeLast(6)
+            .Select(message => new TutorHistoryMessage(message.IsAssistant ? "assistant" : "user",
+                LimitHistoryContent(message.Content))).ToList();
         var reply = await ai.PostJsonAsync<TutorRequest, TutorResponse>("tutor/answer",
-            new(question, new(id, course.EducationLevel.ToString(), course.GradeLevel), tutorSources, tutorAssignment, history), ct);
-
-        course = await Enrolled.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
-        if (course == null) return NotFound();
-        if (assignment != null)
-        {
-            assignment = await LoadAuthorizedAssignmentAsync(id, assignment.Id, ct);
-            if (assignment == null) return NotFound();
-        }
-
-        var explanation = reply.Data?.Explanation?.Trim();
-        var nextStep = reply.Data?.NextStep?.Trim();
-        if (!reply.Success || reply.Data == null
-            || string.IsNullOrEmpty(explanation) || explanation.Length > 6000
-            || string.IsNullOrEmpty(nextStep) || nextStep.Length > 1000
+            new(question, new(id, course.EducationLevel.ToString(), course.GradeLevel), tutorSources, tutorAssignment,
+                tutorHistory), ct);
+        if (!await Enrolled.AnyAsync(c => c.Id == id, ct)) return NotFound();
+        if (!reply.Success || reply.Data == null || string.IsNullOrWhiteSpace(reply.Data.Explanation)
+            || reply.Data.Explanation.Length > 6000 || string.IsNullOrWhiteSpace(reply.Data.NextStep)
+            || reply.Data.NextStep.Length > 1000
             || reply.Data.Status is not ("answered" or "no_source" or "guidance_only")
             || reply.Data.Citations == null
-            || (reply.Data.Status == "answered" && reply.Data.Citations.Count == 0)
             || reply.Data.Citations.Any(key => !tutorSources.Any(source => source.SourceId == key)))
             return AIUnavailable(id, "The AI Tutor could not prepare a reply. Please try again later.");
 
-        var storedCitations = new List<TutorStoredCitation>();
-        foreach (var key in reply.Data.Citations.Distinct())
+        if (conversation == null)
         {
-            var sourceIndex = int.TryParse(key.TrimStart('s'), out var number) ? number - 1 : -1;
-            if (sourceIndex < 0 || sourceIndex >= sources.Count) continue;
-            var cited = sources[sourceIndex];
-            storedCitations.Add(cited.SourceType switch
-            {
-                "course" => new TutorStoredCitation("course", cited.MaterialId, null, cited.PageNumber, null, null, null),
-                "shared" => new TutorStoredCitation("shared", cited.SharedMaterialId, cited.OriginCourseId, cited.PageNumber, null, null, null),
-                "web" => new TutorStoredCitation("web", null, null, null, cited.FileName, cited.Url, cited.RetrievedAt),
-                _ => throw new InvalidOperationException("Unsupported source type.")
-            });
+            conversation = new AIConversation { CourseId = id, AssignmentId = assignmentId, StudentId = UserId };
+            database.AIConversations.Add(conversation);
         }
-
-        var turn = new TutorTurn
+        var turn = ++conversation.TurnCount;
+        conversation.Messages.Add(new AIMessage { Turn = turn, Content = question });
+        conversation.Messages.Add(new AIMessage
         {
-            StudentId = UserId,
-            CourseId = id,
-            AssignmentId = assignment?.Id,
-            Sequence = expectedSequence,
-            SubmissionId = effectiveSubmissionId,
-            Question = question,
-            Explanation = explanation,
-            NextStep = nextStep,
-            Status = reply.Data.Status,
-            CitationsJson = TutorConversationService.SerializeCitations(storedCitations),
-            CreatedAtUtc = DateTime.UtcNow
-        };
+            Turn = turn,
+            IsAssistant = true,
+            Content = reply.Data.Explanation,
+            NextStep = reply.Data.NextStep
+        });
+        try
+        {
+            await database.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException exception) when (exception is DbUpdateConcurrencyException ||
+            exception.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
+        {
+            return AIUnavailable(id, "This conversation has newer messages. Reopen it before asking again.", 409);
+        }
+        ViewData["Sources"] = sources;
+        ViewData["TutorTurn"] = turn;
+        return View("Tutor", new TutorPage(history, reply.Data));
+    }
 
-        var outcome = await tutorHistory.TrySaveTurnAsync(turn, ct);
-        if (outcome is TutorTurnSaveOutcome.Saved or TutorTurnSaveOutcome.DuplicateSubmission)
-            return RedirectToAction(nameof(Tutor), new { id, assignmentId = assignment?.Id });
-
-        Response.StatusCode = StatusCodes.Status409Conflict;
-        var updatedModel = await tutorHistory.BuildConversationViewModelAsync(
-            UserId,
-            course,
-            assignment,
-            "Your conversation was updated by another request. Review the latest messages below and submit your question again.",
-            question,
-            ct);
-        return View("Tutor", updatedModel);
+    private static string LimitHistoryContent(string content)
+    {
+        const int limit = 1500;
+        return content.Length <= limit ? content : content[..(char.IsHighSurrogate(content[limit - 1]) ? limit - 1 : limit)];
     }
 }

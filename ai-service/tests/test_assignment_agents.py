@@ -33,6 +33,18 @@ def retrieve(result):
     return lambda request: result
 
 
+def generated_fields(source_id="c1", difficulty="Advanced"):
+    return {
+        "title": "Primary keys",
+        "description": "Explain how a primary key identifies a row.",
+        "difficulty": difficulty,
+        "learning_objectives": ["Identify primary keys."],
+        "requirements": [{"title": "Identify a key", "description": "Choose a unique column.", "weight": 100}],
+        "rubric": [{"criterion": "Accuracy", "description": "Explain uniqueness.", "points": 100}],
+        "source_ids": [source_id],
+    }
+
+
 def test_draft_without_sources_never_calls_model(monkeypatch):
     monkeypatch.setattr("agents.chat.requests.post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("model called")))
     result = draft(DraftRequest(topic="Keys", context=context()), retrieve=retrieve(RetrievalResult(question="Keys", course_id=7, top_k=5, results=[])))
@@ -44,9 +56,9 @@ def test_draft_rejects_unknown_source_ids(monkeypatch):
         def raise_for_status(self):
             pass
         def json(self):
-            return {"done": True, "done_reason": "stop", "message": {"content": json.dumps({
-                "title": "Keys", "description": "Explain a primary key.", "difficulty": "Beginner", "source_ids": ["other"]
-            })}}
+            return {"done": True, "done_reason": "stop", "message": {"content": json.dumps(
+                generated_fields(source_id="other", difficulty="Beginner")
+            )}}
     monkeypatch.setattr("agents.chat.requests.post", lambda *a, **k: Response())
     with pytest.raises(AgentError):
         draft(DraftRequest(topic="Keys", context=context()), retrieve=retrieve(RetrievalResult(question="Keys", course_id=7, top_k=5, results=[hit()])))
@@ -59,18 +71,21 @@ def test_draft_uses_installed_chat_model_and_course_sources(monkeypatch):
         def raise_for_status(self):
             pass
         def json(self):
-            return {"done": True, "done_reason": "stop", "message": {"content": json.dumps({
-                "title": "Primary keys", "description": "Explain how a primary key identifies a row.", "difficulty": "Beginner", "source_ids": ["c1"]
-            })}}
+            return {"done": True, "done_reason": "stop", "message": {"content": json.dumps(generated_fields())}}
 
     def post(url, json, timeout):
         captured.update(url=url, payload=json, timeout=timeout)
         return Response()
 
     monkeypatch.setattr("agents.chat.requests.post", post)
-    result = draft(DraftRequest(topic="Keys", context=context()), retrieve=retrieve(RetrievalResult(question="Keys", course_id=7, top_k=5, results=[hit(), hit("foreign", course_id=8)])))
+    result = draft(DraftRequest(topic="Keys", context=context(), difficulty="Advanced"), retrieve=retrieve(RetrievalResult(question="Keys", course_id=7, top_k=5, results=[hit(), hit("foreign", course_id=8)])))
     assert result.status == "drafted"
     assert result.source_ids == ["c1"]
+    assert result.difficulty == "Advanced"
+    assert result.learning_objectives == ["Identify primary keys."]
+    assert result.requirements[0].weight == 100
+    assert result.rubric[0].points == 100
+    assert json.loads(captured["payload"]["messages"][1]["content"])["difficulty"] == "Advanced"
     assert captured["payload"]["model"] == settings.TUTOR_MODEL == "qwen3:1.7b"
     assert "Primary keys identify a row." in captured["payload"]["messages"][1]["content"]
     assert "foreign" not in captured["payload"]["messages"][1]["content"]

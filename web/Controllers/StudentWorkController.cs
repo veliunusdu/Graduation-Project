@@ -8,13 +8,11 @@ using Microsoft.EntityFrameworkCore;
 namespace HomeworkPlatform.Web.Controllers;
 
 [Authorize(Roles = AppRoles.Student)]
-public class StudentWorkController(
-    ApplicationDbContext database,
-    HomeworkPlatform.Web.Services.StudentPanelReader panel,
-    HomeworkPlatform.Web.Services.TutorConversationService tutorHistory) : Controller
+public class StudentWorkController(ApplicationDbContext database, HomeworkPlatform.Web.Services.StudentPanelReader panel) : Controller
 {
     private string UserId => User.FindFirstValue(ClaimTypes.NameIdentifier)!;
-    private IQueryable<Assignment> Enrolled => database.Assignments.Include(a => a.Course).Include(a => a.Requirements).Include(a => a.Attachments)
+    private IQueryable<Assignment> Enrolled => database.Assignments.Include(a => a.Course).Include(a => a.Requirements)
+        .Include(a => a.RubricCriteria).Include(a => a.Attachments).AsSplitQuery()
         .Where(a => a.Course.IsActive && database.StudentCourses.Any(e => e.CourseId == a.CourseId && e.StudentId == UserId));
     [HttpGet] public async Task<IActionResult> Index(string? status, int? courseId)
     {
@@ -26,12 +24,11 @@ public class StudentWorkController(
         rows = rows.Where(a => status switch { "Pending" => a.Submission == null, "Submitted" => a.Submission != null, "Graded" => a.Submission?.ReviewedAt != null, _ => true }).ToList();
         return View(new HomeworkPlatform.Web.Models.StudentAssignmentsViewModel(status, courseId, courses, rows));
     }
-    [HttpGet] public async Task<IActionResult> Details([FromRoute] int id, CancellationToken ct)
+    [HttpGet] public async Task<IActionResult> Details([FromRoute] int id)
     {
-        var assignment = await Enrolled.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id, ct);
+        var assignment = await Enrolled.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id);
         if (assignment == null) return NotFound();
-        ViewData["SubmissionId"] = await database.Submissions.Where(s => s.AssignmentId == id && s.StudentId == UserId).Select(s => (int?)s.Id).SingleOrDefaultAsync(ct);
-        ViewData["TutorTurnCount"] = await tutorHistory.GetTurnCountAsync(UserId, assignment.CourseId, assignment.Id, ct);
+        ViewData["SubmissionId"] = await database.Submissions.Where(s => s.AssignmentId == id && s.StudentId == UserId).Select(s => (int?)s.Id).SingleOrDefaultAsync();
         return View(assignment);
     }
 }
