@@ -7,7 +7,12 @@ from starlette.concurrency import run_in_threadpool
 from agents.author import DraftRequest, DraftResponse, draft
 from agents.chat import AgentError
 from agents.reviewer import ReviewRequest, ReviewResponse, review
+from agents.submission_analysis import analyze_submission
 from config.settings import settings
+from schemas.submission_analysis import (
+    SubmissionAnalysisRequest,
+    SubmissionAnalysisResponse,
+)
 from tutor.service import TutorAnswer, TutorError, TutorRequest, answer
 from llm.ollama_client import OllamaClientError, ollama_client
 from rag.document_processing import DocumentProcessingError
@@ -178,3 +183,9 @@ def tutor_answer(request: TutorRequest):
         return answer(request)
     except TutorError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/submission-analyses", response_model=SubmissionAnalysisResponse)
+async def create_submission_analysis(request: SubmissionAnalysisRequest):
+    """Run the multi-agent submission analysis pipeline (Requirement, Code Review, Security, Judge, Feedback)."""
+    return await run_in_threadpool(analyze_submission, request)
