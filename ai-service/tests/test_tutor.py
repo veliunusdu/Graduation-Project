@@ -118,3 +118,35 @@ def test_assignment_help_falls_back_to_safe_grounded_guidance_for_invalid_model_
     assert result.citations == ["s1"]
     assert "Öğrenci notlarını işleme" in result.explanation
     assert "Tam çözümü" in result.explanation
+
+
+def test_web_source_url_is_sent_to_the_model_as_text(monkeypatch):
+    captured = {}
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "done": True,
+                "done_reason": "stop",
+                "message": {
+                    "content": '{"explanation":"Açıklama","next_step":"Dene","citations":["s1"]}'
+                },
+            }
+
+    def post(*args, **kwargs):
+        captured.update(kwargs["json"])
+        return Response()
+
+    monkeypatch.setattr("tutor.service.requests.post", post)
+    data = request(
+        "Bu kavram ne anlama gelir?",
+        [TutorSource(source_id="s1", text="Kısa web parçası", source_type="web", title="Kaynak", url="https://example.com/kaynak")],
+    )
+
+    assert answer(data).citations == ["s1"]
+    sources = json.loads(captured["messages"][1]["content"])["sources"]
+    assert sources[0]["url"] == "https://example.com/kaynak"
+    assert sources[0]["source_type"] == "web"
