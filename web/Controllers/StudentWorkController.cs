@@ -11,7 +11,8 @@ namespace HomeworkPlatform.Web.Controllers;
 public class StudentWorkController(ApplicationDbContext database, HomeworkPlatform.Web.Services.StudentPanelReader panel) : Controller
 {
     private string UserId => User.FindFirstValue(ClaimTypes.NameIdentifier)!;
-    private IQueryable<Assignment> Enrolled => database.Assignments.Include(a => a.Course).Include(a => a.Requirements).Include(a => a.Attachments)
+    private IQueryable<Assignment> Enrolled => database.Assignments.Include(a => a.Course).Include(a => a.Requirements)
+        .Include(a => a.RubricCriteria).Include(a => a.Attachments).AsSplitQuery()
         .Where(a => a.Course.IsActive && database.StudentCourses.Any(e => e.CourseId == a.CourseId && e.StudentId == UserId));
     [HttpGet] public async Task<IActionResult> Index(string? status, int? courseId)
     {

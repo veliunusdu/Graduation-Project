@@ -50,6 +50,8 @@ builder.Services.AddScoped<MaterialFileStore>();
 builder.Services.AddOptions<AssignmentFileOptions>().BindConfiguration(AssignmentFileOptions.SectionName).ValidateDataAnnotations().ValidateOnStart();
 builder.Services.AddScoped<AssignmentFileStore>();
 builder.Services.AddScoped<IMaterialProcessor, MaterialProcessor>();
+builder.Services.AddScoped<SubmissionAnalysisArchive>();
+builder.Services.AddHostedService<SubmissionAnalysisWorker>();
 var app = builder.Build();
 if (commandMode)
 {

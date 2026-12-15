@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.Json;
 using HomeworkPlatform.Web.Data;
 using HomeworkPlatform.Web.Models.Domain;
 using HomeworkPlatform.Web.Models.Work;
@@ -6,17 +8,23 @@ using HomeworkPlatform.Web.Security;
 using HomeworkPlatform.Web.Services.AI;
 using HomeworkPlatform.Web.Services.Files;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 namespace HomeworkPlatform.Web.Controllers;
 
 [Authorize(Roles = AppRoles.Teacher)]
 [RequestSizeLimit(SubmissionFileOptions.RequestSizeLimit)]
 [RequestFormLimits(MultipartBodyLengthLimit = SubmissionFileOptions.RequestSizeLimit)]
-public class AssignmentsController(ApplicationDbContext database, AssignmentFileStore files, AIServiceClient ai, ILogger<AssignmentsController> logger) : Controller
+public class AssignmentsController(ApplicationDbContext database, AssignmentFileStore files, AIServiceClient ai,
+    ILogger<AssignmentsController> logger, IDataProtectionProvider dataProtection) : Controller
 {
     private string UserId => User.FindFirstValue(ClaimTypes.NameIdentifier)!;
-    private IQueryable<Assignment> Owned => database.Assignments.Include(a => a.Course).Include(a => a.Requirements).Include(a => a.Attachments).Where(a => a.Course.TeacherId == UserId);
+    private IQueryable<Assignment> Owned => database.Assignments.Include(a => a.Course).Include(a => a.Requirements)
+        .Include(a => a.RubricCriteria).Include(a => a.Attachments).AsSplitQuery().Where(a => a.Course.TeacherId == UserId);
+    private readonly ITimeLimitedDataProtector draftProtector = dataProtection
+        .CreateProtector("HomeworkPlatform.AssignmentDraft.v1").ToTimeLimitedDataProtector();
     private Task<bool> OwnsCourse(int courseId) => database.Courses.AnyAsync(c => c.Id == courseId && c.TeacherId == UserId);
 
     private static void ApplyForm(Assignment assignment, AssignmentForm model)
@@ -79,33 +87,37 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
     }
     [HttpGet] public async Task<IActionResult> Create([FromQuery] int courseId)
     {
-        if (!await OwnsCourse(courseId)) return NotFound();
-        ViewData["CourseId"] = courseId;
-        ViewData["CourseName"] = await database.Courses.Where(c => c.Id == courseId && c.TeacherId == UserId).Select(c => c.Name).SingleAsync();
+        var course = await LoadCreateCourse(courseId);
+        if (course == null) return NotFound();
         return View(new AssignmentForm());
     }
 
     public record AgentContext(int CourseId, string EducationLevel, int GradeLevel);
-    public record DraftRequest(string Topic, AgentContext Context);
-    public record DraftResponse(string Status, string? Title, string? Description, string? Difficulty, List<string>? SourceIds);
+    public record DraftRequest(string Topic, AgentContext Context, string Difficulty);
+    public record DraftResponse(string Status, string? Title, string? Description, string? Difficulty,
+        List<string>? LearningObjectives, List<AssignmentRequirementForm>? Requirements, List<AssignmentRubricForm>? Rubric);
+    private record DraftIdentity(Guid Id, int CourseId, string TeacherId);
     public record ReviewRequest(string Title, string Description, AgentContext Context);
     public record ReviewResponse(string Status, string Summary, List<string>? Findings, List<string>? SourceIds);
 
     [HttpPost]
-    public async Task<IActionResult> Draft([FromQuery] int courseId, string topic, CancellationToken cancellationToken)
+    public async Task<IActionResult> Draft([FromQuery] int courseId, [FromForm] string? topic,
+        [FromForm] Difficulty draftDifficulty, CancellationToken cancellationToken)
     {
-        var course = await database.Courses.AsNoTracking().SingleOrDefaultAsync(c => c.Id == courseId && c.TeacherId == UserId, cancellationToken);
+        var course = await LoadCreateCourse(courseId, cancellationToken);
         if (course == null) return NotFound();
-        ViewData["CourseId"] = course.Id;
-        ViewData["CourseName"] = course.Name;
         topic = topic?.Trim() ?? "";
+        ViewData["DraftTopic"] = topic;
+        ViewData["DraftDifficulty"] = draftDifficulty;
         if (topic.Length is < 1 or > 500)
-        {
             ModelState.AddModelError("Topic", "Enter a topic of up to 500 characters.");
+        if (!Enum.IsDefined(draftDifficulty))
+            ModelState.AddModelError(nameof(draftDifficulty), "Select a valid difficulty.");
+        if (!ModelState.IsValid)
             return View("Create", new AssignmentForm());
-        }
         var result = await ai.PostJsonAsync<DraftRequest, DraftResponse>("assignments/draft",
-            new(topic, new(course.Id, course.EducationLevel.ToString(), course.GradeLevel)), cancellationToken);
+            new(topic, new(course.Id, course.EducationLevel.ToString(), course.GradeLevel),
+                draftDifficulty.ToString()), cancellationToken);
         if (!result.Success || result.Data == null || result.Data.Status is not ("drafted" or "no_source"))
         {
             ModelState.AddModelError("", "The assignment agent could not draft from the course materials. Check that the AI service is running and try again.");
@@ -116,20 +128,75 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
             ModelState.AddModelError("", "No ready course material matched this topic. Upload and process materials, then try again.");
             return View("Create", new AssignmentForm { });
         }
-        var title = result.Data.Title?.Trim() ?? "";
-        var description = result.Data.Description?.Trim() ?? "";
-        if (title.Length is < 1 or > 200 || description.Length is < 1 or > 10000
-            || result.Data.Difficulty is not ("Beginner" or "Intermediate" or "Advanced"))
+        var draft = new AssignmentDraftForm
+        {
+            Difficulty = draftDifficulty,
+            LearningObjectives = result.Data.LearningObjectives == null ? null : string.Join('\n', result.Data.LearningObjectives),
+            Requirements = result.Data.Requirements ?? [],
+            Rubric = result.Data.Rubric ?? []
+        };
+        var form = new AssignmentForm
+        {
+            Title = result.Data.Title?.Trim() ?? "",
+            Description = result.Data.Description?.Trim(),
+            Draft = draft
+        };
+        if (result.Data.Difficulty != draftDifficulty.ToString() || form.Title.Length is < 1 or > 200
+            || !HasText(form.Description, 10000) || result.Data.LearningObjectives is not { Count: >= 1 and <= 8 }
+            || result.Data.LearningObjectives.Any(line => !HasText(line, 300) || line.Contains('\r') || line.Contains('\n'))
+            || !HasDraftContent(draft))
         {
             ModelState.AddModelError("", "The assignment agent returned an incomplete draft.");
             return View("Create", new AssignmentForm());
         }
-        TempData["AiDraftTitle"] = title;
-        TempData["AiDraftDescription"] = description;
-        TempData["AiDraftDifficulty"] = result.Data.Difficulty;
-        ViewData["DraftNotice"] = "Review the draft, set a due date, then save it.";
-        return View("Create", new AssignmentForm { Title = title, Description = description });
+        draft.Token = draftProtector.Protect(
+            JsonSerializer.Serialize(new DraftIdentity(Guid.NewGuid(), course.Id, UserId)), TimeSpan.FromHours(2));
+        ViewData["DraftNotice"] = "Review the draft, set a due date, then publish it.";
+        return View("Create", form);
     }
+
+    private async Task<Course?> LoadCreateCourse(int courseId, CancellationToken cancellationToken = default)
+    {
+        var course = await database.Courses.AsNoTracking()
+            .SingleOrDefaultAsync(c => c.Id == courseId && c.TeacherId == UserId, cancellationToken);
+        ViewData["DraftCourse"] = course;
+        ViewData["CourseId"] = course?.Id;
+        return course;
+    }
+
+    private static bool HasText(string? value, int maxLength) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength;
+
+    private static string[] ObjectiveLines(string? value) =>
+        (value ?? "").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    private static bool HasDraftContent(AssignmentDraftForm form) =>
+        form.Difficulty is { } difficulty && Enum.IsDefined(difficulty)
+        && ObjectiveLines(form.LearningObjectives) is { Length: >= 1 and <= 8 } lines
+        && lines.All(line => HasText(line, 300))
+        && form.Requirements.Count is >= 1 and <= 8
+        && form.Requirements.All(row => row != null && HasText(row.Title, 200)
+            && HasText(row.Description, 1000) && row.Weight is >= 1 and <= 100)
+        && form.Rubric.Count is >= 1 and <= 8
+        && form.Rubric.All(row => row != null && HasText(row.Criterion, 200)
+            && HasText(row.Description, 1000) && row.Points is >= 1 and <= 100);
+
+    private DraftIdentity? ReadDraft(string token, int courseId)
+    {
+        try
+        {
+            var draft = JsonSerializer.Deserialize<DraftIdentity>(draftProtector.Unprotect(token));
+            return draft != null && draft.CourseId == courseId && draft.TeacherId == UserId ? draft : null;
+        }
+        catch (Exception exception) when (exception is CryptographicException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private Task<int?> FindPublishedDraft(Guid draftId, int courseId) =>
+        database.Assignments.Where(a => a.AIDraftId == draftId && a.CourseId == courseId
+            && a.Course.TeacherId == UserId).Select(a => (int?)a.Id).SingleOrDefaultAsync();
 
     [HttpPost]
     public async Task<IActionResult> Check([FromRoute] int id, CancellationToken cancellationToken)
@@ -153,26 +220,44 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
 
     [HttpPost] public async Task<IActionResult> Create([FromQuery] int courseId, AssignmentForm model)
     {
-        if (!await OwnsCourse(courseId)) return NotFound();
-        ViewData["CourseId"] = courseId;
-        ViewData["CourseName"] = await database.Courses.Where(c => c.Id == courseId && c.TeacherId == UserId).Select(c => c.Name).SingleAsync();
+        if (await LoadCreateCourse(courseId) == null) return NotFound();
+        DraftIdentity? draft = null;
+        if (model.Draft is { } draftForm)
+        {
+            draft = string.IsNullOrEmpty(draftForm.Token) ? null : ReadDraft(draftForm.Token, courseId);
+            if (draft == null)
+                ModelState.AddModelError("", "This draft has expired or belongs to another course. Generate a new draft.");
+            else if (await FindPublishedDraft(draft.Id, courseId) is int publishedId)
+                return RedirectToAction(nameof(Details), new { id = publishedId });
+            if (!HasText(model.Description, 10000) || !HasDraftContent(draftForm))
+                ModelState.AddModelError("", "Complete the description, difficulty, learning objectives, requirements and rubric before publishing.");
+        }
         if (!ModelState.IsValid) return View(model);
         var assignment = new Assignment { CourseId = courseId, Title = model.Title.Trim(), Description = model.Description ?? "" };
         ApplyForm(assignment, model);
         if (!await AddFiles(assignment, model)) return View(model);
-        var draftedTitle = TempData["AiDraftTitle"] as string;
-        var draftedDescription = TempData["AiDraftDescription"] as string;
-        var draftedDifficulty = TempData["AiDraftDifficulty"] as string;
-        if (draftedTitle == assignment.Title && draftedDescription == assignment.Description)
+        if (draft != null && model.Draft is { } publish)
         {
+            assignment.AIDraftId = draft.Id;
             assignment.CreatedByAI = true;
-            if (Enum.TryParse<Difficulty>(draftedDifficulty, out var difficulty)) assignment.Difficulty = difficulty;
+            assignment.Difficulty = publish.Difficulty!.Value;
+            assignment.LearningObjectives = string.Join('\n', ObjectiveLines(publish.LearningObjectives));
+            assignment.Requirements = publish.Requirements.Select((row, index) => new AssignmentRequirement
+            {
+                Title = row.Title.Trim(), Description = row.Description.Trim(), Weight = row.Weight, Order = index + 1
+            }).ToList();
+            assignment.RubricCriteria = publish.Rubric.Select((row, index) => new AssignmentRubricCriterion
+            {
+                Criterion = row.Criterion.Trim(), Description = row.Description.Trim(), Points = row.Points, Order = index + 1
+            }).ToList();
         }
         database.Assignments.Add(assignment);
         try { await database.SaveChangesAsync(); }
         catch (DbUpdateException exception)
         {
             foreach (var attachment in assignment.Attachments) files.DeleteIfPresent(attachment.StoredFileName);
+            if (draft != null && await FindPublishedDraft(draft.Id, courseId) is int publishedId)
+                return RedirectToAction(nameof(Details), new { id = publishedId });
             logger.LogError(exception, "Assignment could not be saved.");
             ModelState.AddModelError("", "The assignment could not be saved. Please try again.");
             return View(model);
@@ -243,6 +328,7 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
         if (!ModelState.IsValid)
         {
             await LoadStudentEmail(submission.StudentId);
+            ViewData["AnalysisPanel"] = await GetAnalysisPanelAsync(submission, HttpContext.RequestAborted);
             return View("Submission", submission);
         }
         submission.TeacherFeedback = model.Feedback.Trim(); submission.TeacherGrade = model.Grade;
@@ -261,6 +347,50 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
             .SingleOrDefaultAsync(s => s.Id == id && s.Assignment.Course.TeacherId == UserId);
         if (submission == null) return NotFound();
         await LoadStudentEmail(submission.StudentId);
+        ViewData["AnalysisPanel"] = await GetAnalysisPanelAsync(submission, HttpContext.RequestAborted);
         return View(submission);
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> AnalyzeSubmission([FromRoute] int id, CancellationToken ct)
+    {
+        var submission = await GetOwnedSubmissionAsync(id, ct);
+        if (submission == null) return NotFound();
+        if (!SubmissionAnalysisArchive.HasZip(submission)) return BadRequest("Upload a ZIP submission to run analysis.");
+
+        var panel = await GetAnalysisPanelAsync(submission, ct);
+        if (!panel.IsActive)
+        {
+            database.AIAnalyses.Add(new AIAnalysis { SubmissionId = id, SubmissionVersion = submission.UpdatedAt });
+            try
+            {
+                await database.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException exception) when (
+                exception.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
+            {
+                // Another request queued analysis for this submission first.
+            }
+        }
+        return RedirectToAction(nameof(Submission), new { id });
+    }
+
+    [HttpGet, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> SubmissionAnalysisStatus([FromRoute] int id, CancellationToken ct)
+    {
+        var submission = await GetOwnedSubmissionAsync(id, ct);
+        return submission == null ? NotFound() : PartialView("_SubmissionAnalysisPanel", await GetAnalysisPanelAsync(submission, ct));
+    }
+
+    private Task<Submission?> GetOwnedSubmissionAsync(int id, CancellationToken ct) =>
+        database.Submissions.AsNoTracking().SingleOrDefaultAsync(
+            s => s.Id == id && s.Assignment.Course.TeacherId == UserId, ct);
+
+    private async Task<SubmissionAnalysisPanel> GetAnalysisPanelAsync(Submission submission, CancellationToken ct)
+    {
+        var latest = await database.AIAnalyses.AsNoTracking().Include(a => a.Findings).Where(a => a.SubmissionId == submission.Id)
+            .OrderByDescending(a => a.Id).FirstOrDefaultAsync(ct);
+        return new(submission.Id, SubmissionAnalysisArchive.HasZip(submission), latest,
+            latest != null && latest.SubmissionVersion != submission.UpdatedAt);
     }
 }

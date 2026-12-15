@@ -113,6 +113,120 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.ToTable("DataInitializations");
                 });
 
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIAnalysis", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ErrorCode")
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ModelVersion")
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OverallSummary")
+                        .HasMaxLength(6000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("SubmissionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("SubmissionVersion")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SubmissionId")
+                        .IsUnique()
+                        .HasFilter("\"Status\" IN (0, 1)");
+
+                    b.HasIndex("Status", "StartedAt");
+
+                    b.HasIndex("SubmissionId", "SubmissionVersion", "Id");
+
+                    b.ToTable("AIAnalyses");
+                });
+
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIAnalysisFinding", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AIAnalysisId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AgentType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(6000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Evidence")
+                        .IsRequired()
+                        .HasMaxLength(5000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FindingId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Severity")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Suggestion")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AIAnalysisId", "FindingId")
+                        .IsUnique();
+
+                    b.ToTable("AIAnalysisFindings");
+                });
+
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIConversation", b =>
                 {
                     b.Property<int>("Id")
@@ -190,6 +304,9 @@ namespace HomeworkPlatform.Web.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("AIDraftId")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("CourseId")
                         .HasColumnType("INTEGER");
 
@@ -210,12 +327,20 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.Property<DateTime?>("DueDate")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("LearningObjectives")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AIDraftId")
+                        .IsUnique();
 
                     b.HasIndex("CourseId");
 
@@ -289,6 +414,42 @@ namespace HomeworkPlatform.Web.Data.Migrations
                             t.HasCheckConstraint("CK_Requirements_Order", "\"Order\" BETWEEN 1 AND 100");
 
                             t.HasCheckConstraint("CK_Requirements_Weight", "Weight BETWEEN 1 AND 100");
+                        });
+                });
+
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AssignmentRubricCriterion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AssignmentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Criterion")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Order")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Points")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssignmentId", "Order")
+                        .IsUnique();
+
+                    b.ToTable("AssignmentRubricCriteria", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Rubric_Points", "Points BETWEEN 1 AND 100");
                         });
                 });
 
@@ -603,6 +764,28 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIAnalysis", b =>
+                {
+                    b.HasOne("HomeworkPlatform.Web.Models.Domain.Submission", "Submission")
+                        .WithMany()
+                        .HasForeignKey("SubmissionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Submission");
+                });
+
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIAnalysisFinding", b =>
+                {
+                    b.HasOne("HomeworkPlatform.Web.Models.Domain.AIAnalysis", "Analysis")
+                        .WithMany("Findings")
+                        .HasForeignKey("AIAnalysisId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Analysis");
+                });
+
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIConversation", b =>
                 {
                     b.HasOne("HomeworkPlatform.Web.Models.Domain.Assignment", null)
@@ -663,6 +846,15 @@ namespace HomeworkPlatform.Web.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Assignment");
+                });
+
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AssignmentRubricCriterion", b =>
+                {
+                    b.HasOne("HomeworkPlatform.Web.Models.Domain.Assignment", null)
+                        .WithMany("RubricCriteria")
+                        .HasForeignKey("AssignmentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.Course", b =>
@@ -770,6 +962,11 @@ namespace HomeworkPlatform.Web.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIAnalysis", b =>
+                {
+                    b.Navigation("Findings");
+                });
+
             modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.AIConversation", b =>
                 {
                     b.Navigation("Messages");
@@ -780,6 +977,8 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.Navigation("Attachments");
 
                     b.Navigation("Requirements");
+
+                    b.Navigation("RubricCriteria");
                 });
 #pragma warning restore 612, 618
         }
