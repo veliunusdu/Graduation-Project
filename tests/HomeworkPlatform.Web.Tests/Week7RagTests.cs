@@ -353,6 +353,33 @@ public class Week7RagTests
     }
 
     [Fact]
+    public async Task ExplicitFollowUpQuestionEnrichesMaterialRetrievalWithPreviousStudentQuestion()
+    {
+        var handler = new Handler();
+        using var fixture = await Fixture(handler);
+        var (readyId, _, _) = await Materials(fixture);
+        using var student = await fixture.StudentAsync();
+        handler.Reply = (path, _, _) => Task.FromResult(path == "/rag/retrieve"
+            ? Json(new { course_id = fixture.CourseAId, results = new[] { new { text = "LEFT JOIN sol tablonun tüm satırlarını döndürür.", score = 0.85, metadata = new { course_id = fixture.CourseAId, material_id = readyId, page_number = 1, chunk_id = "c1" } } } })
+            : Json(new { status = "answered", explanation = "Önce RIGHT JOIN, sonra LEFT JOIN.", next_step = "Örnek dene.", citations = new[] { "s1" } }));
+
+        var historyRoute = $"/StudentCourses/TutorHistory/{fixture.CourseAId}";
+        var first = await Ask(student, fixture.CourseAId, "SQL JOIN türlerinden önce RIGHT JOIN’i, ikinci olarak LEFT JOIN’i anlat.", tutor: true);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        var second = await Ask(student, fixture.CourseAId, "Bahsettiğin ikinci yöntemi örnekle açıklar mısın?", tutor: true,
+            tokenPage: historyRoute, extras: new() { ["tutorTurn"] = "1" });
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+
+        var retrieveBodies = handler.Requests.Where(r => r.Path == "/rag/retrieve").Select(r => r.Body).ToList();
+        Assert.Equal(2, retrieveBodies.Count);
+        using var followUpRetrieve = JsonDocument.Parse(retrieveBodies[1]);
+        var retrievedQuery = followUpRetrieve.RootElement.GetProperty("question").GetString();
+        Assert.Contains("Bahsettiğin ikinci yöntemi örnekle açıklar mısın?", retrievedQuery);
+        Assert.Contains("Previous question: SQL JOIN türlerinden önce RIGHT JOIN’i, ikinci olarak LEFT JOIN’i anlat.", retrievedQuery);
+    }
+
+    [Fact]
     public async Task MissingAntiforgeryAndWrongRoleDoNotReachAI()
     {
         var handler = new Handler(); using var f = await Fixture(handler); await Materials(f); using var student = await f.StudentAsync(); using var teacher = await f.TeacherAsync(); using var anonymous = f.App.NewClient();

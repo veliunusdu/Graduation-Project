@@ -1,6 +1,14 @@
-import json
+import pytest
+from pydantic import ValidationError
 
-from tutor.service import TutorAssignmentContext, TutorHistoryMessage, TutorRequest, TutorSource, answer
+from tutor.service import (
+    TutorAssignmentContext,
+    TutorError,
+    TutorHistoryMessage,
+    TutorRequest,
+    TutorSource,
+    answer,
+)
 from schemas.context import AgentContext
 
 
@@ -29,12 +37,13 @@ def test_web_source_url_is_serialized_for_the_model(monkeypatch):
             }
 
     def post(*args, **kwargs):
-        payload = json.loads(kwargs["json"]["messages"][1]["content"])
-        assert payload["sources"][0]["url"] == "https://docs.python.org/3/library/csv.html"
-        assert payload["conversation_history"] == [
-            {"role": "user", "content": "How are CSV rows represented?"},
-            {"role": "assistant", "content": "A parser can read them as dictionaries."},
-        ]
+        assert kwargs["json"]["think"] is True
+        user_content = kwargs["json"]["messages"][1]["content"]
+        assert "https://docs.python.org/3/library/csv.html" in user_content
+        assert "Python CSV documentation" in user_content
+        assert "tür=web" in user_content
+        assert "Tur 1 Öğrenci: How are CSV rows represented?" in user_content
+        assert "Tur 1 Tutor: A parser can read them as dictionaries." in user_content
         return Response()
 
     monkeypatch.setattr("tutor.service.requests.post", post)
@@ -57,10 +66,6 @@ def test_explicit_full_assignment_never_calls_model(monkeypatch):
     monkeypatch.setattr("tutor.service.requests.post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("model called")))
     result = answer(request("Ödevimin tamamını yaz", [TutorSource(source_id="s1", text="Ders notu")]))
     assert result.status == "guidance_only"
-
-
-import pytest
-from tutor.service import TutorError
 
 
 @pytest.mark.parametrize("done_reason,content,should_fail", [
@@ -117,13 +122,11 @@ def test_assignment_context_is_included_in_grounded_model_prompt(monkeypatch):
     )
 
     assert answer(data).citations == ["s1"]
-    user_payload = json.loads(captured["messages"][1]["content"])
-    assert user_payload["question"] == "Bu ödeve nasıl başlamalıyım?"
-    assert user_payload["assignment"] == {
-        "assignment_id": 7,
-        "title": "Öğrenci notlarını işleme",
-        "description": "Ortalama ve geçen öğrenci sayısını hesapla.",
-    }
+    user_content = captured["messages"][1]["content"]
+    assert "Bu ödeve nasıl başlamalıyım?" in user_content
+    assert "ID: 7" in user_content
+    assert "Başlık: Öğrenci notlarını işleme" in user_content
+    assert "Açıklama: Ortalama ve geçen öğrenci sayısını hesapla." in user_content
 
 
 def test_assignment_help_falls_back_to_safe_grounded_guidance_for_invalid_model_output(monkeypatch):
@@ -157,3 +160,54 @@ def test_assignment_help_falls_back_to_safe_grounded_guidance_for_invalid_model_
     assert result.citations == ["s1"]
     assert "Öğrenci notlarını işleme" in result.explanation
     assert "Tam çözümü" in result.explanation
+
+
+def test_follow_up_sends_chronological_conversation_history_and_grounding_rules(monkeypatch):
+    captured = {}
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "done": True,
+                "done_reason": "stop",
+                "message": {
+                    "content": '{"explanation":"LEFT JOIN sol tablodaki tüm satırları döndürür.","next_step":"Küçük bir sorgu dene.","citations":["s1"]}'
+                },
+            }
+
+    def post(*args, **kwargs):
+        captured.update(kwargs["json"])
+        return Response()
+
+    monkeypatch.setattr("tutor.service.requests.post", post)
+    data = request(
+        "Bahsettiğin ikinci yöntemi örnekle açıklar mısın?",
+        sources=[TutorSource(source_id="s1", text="LEFT JOIN sol tablonun tüm satırlarını döndürür.")],
+    )
+    data.conversation_history = [
+        TutorHistoryMessage(role="user", content="Önce RIGHT JOIN, sonra LEFT JOIN anlat."),
+        TutorHistoryMessage(role="assistant", content="1. RIGHT JOIN sağ tabloyu, 2. LEFT JOIN sol tabloyu döndürür."),
+    ]
+
+    result = answer(data)
+    assert result.status == "answered"
+    assert result.citations == ["s1"]
+    assert captured["think"] is True
+    system_prompt = captured["messages"][0]["content"]
+    assert "conversation_history" in system_prompt
+    assert "sources" in system_prompt
+    assert "istediği sırayı" in system_prompt
+    assert "önceki yanıtı tekrarlama" in system_prompt
+    user_content = captured["messages"][1]["content"]
+    turn_pos = user_content.index("Tur 1 Öğrenci: Önce RIGHT JOIN, sonra LEFT JOIN anlat.")
+    sources_pos = user_content.index("BU İSTEĞİN KAYNAKLARI (sources):")
+    question_pos = user_content.index("ÖĞRENCİNİN GÜNCEL SORUSU:\nBahsettiğin ikinci yöntemi örnekle açıklar mısın?")
+    assert turn_pos < sources_pos < question_pos
+
+
+def test_blank_history_message_is_rejected():
+    with pytest.raises(ValidationError):
+        TutorHistoryMessage(role="user", content="   ")

@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using HomeworkPlatform.Web.Data;
 using HomeworkPlatform.Web.Models.Domain;
@@ -87,12 +89,84 @@ public class StudentCoursesController(ApplicationDbContext database, AIServiceCl
         return View("Tutor", new TutorPage(history, null));
     }
 
+    private static readonly Regex[] ExplicitFollowUpPatterns =
+    [
+        new(@"\b(ilk|birinci|ikinci|ucuncu|dorduncu|besinci|son|onceki|yukaridaki|bahsettigin|soyledigin|anlattigin|verdigin|bu)\s+(yontem|adim|tur|ornek|madde|kisim|bolum|kavram|secenek|formul|kural|yaklasim|durum|fark|nokta|cevap|yanit|aciklama)[a-z]*\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)),
+        new(@"\b(bunu|bununla|bunlari|bunlarin|sunu|sunlari|az once|onceki|yukarida|yukaridaki|bahsettigin|soyledigin|anlattigin|dedigin|verdigin|devamini|devam et)\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)),
+        new(@"\b(biraz daha|daha fazla|ornekler misin|ornekle acikla|ornekle anlat|tekrar acikla|tekrar anlat)\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)),
+        new(@"\b(first|second|third|fourth|last|previous|above|earlier|that|this)\s+(method|step|type|example|point|part|option|approach|item|formula|rule|explanation|answer)s?\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)),
+        new(@"\b(explain|elaborate|clarify|expand)\s+(it|that|this|further|more)\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)),
+        new(@"\b(what you mentioned|you just mentioned|from earlier|another example|more examples?)\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200))
+    ];
+
+    private static bool IsExplicitFollowUpQuestion(string question)
+    {
+        if (string.IsNullOrWhiteSpace(question)) return false;
+        var normalized = NormalizeForFollowUpMatch(question);
+        foreach (var pattern in ExplicitFollowUpPatterns)
+            if (pattern.IsMatch(normalized)) return true;
+        return false;
+    }
+
+    private static string NormalizeForFollowUpMatch(string value)
+    {
+        var nfkc = value.Normalize(NormalizationForm.FormKC);
+        var builder = new StringBuilder(nfkc.Length);
+        foreach (var ch in nfkc)
+        {
+            switch (ch)
+            {
+                case 'İ' or 'I' or 'ı' or 'i': builder.Append('i'); break;
+                case 'Ğ' or 'ğ': builder.Append('g'); break;
+                case 'Ü' or 'ü': builder.Append('u'); break;
+                case 'Ş' or 'ş': builder.Append('s'); break;
+                case 'Ö' or 'ö': builder.Append('o'); break;
+                case 'Ç' or 'ç': builder.Append('c'); break;
+                case '\u0307': break;
+                default: builder.Append(char.ToLowerInvariant(ch)); break;
+            }
+        }
+        return builder.ToString();
+    }
+
+    private static string TruncateChars(string value, int maxChars)
+    {
+        if (maxChars <= 0 || string.IsNullOrEmpty(value)) return "";
+        if (value.Length <= maxChars) return value;
+        var length = char.IsHighSurrogate(value[maxChars - 1]) ? maxChars - 1 : maxChars;
+        return length > 0 ? value[..length] : "";
+    }
+
     private static string BuildRetrievalQuestion(string question, Assignment? assignment)
     {
         if (assignment == null) return question;
-        var userQuestion = question.Length > 1800 ? question[..1800] : question;
-        var description = assignment.Description.Length > 1800 ? assignment.Description[..1800] : assignment.Description;
+        var userQuestion = TruncateChars(question, 1800);
+        var description = TruncateChars(assignment.Description, 1800);
         return $"{userQuestion}\n\nAssignment title: {assignment.Title}\nAssignment requirements: {description}";
+    }
+
+    private static string BuildMaterialRetrievalQuestion(string question, Assignment? assignment, string? previousStudentQuestion)
+    {
+        if (string.IsNullOrWhiteSpace(previousStudentQuestion) || !IsExplicitFollowUpQuestion(question))
+            return BuildRetrievalQuestion(question, assignment);
+
+        var prior = TruncateChars(previousStudentQuestion.Trim(), 400);
+        if (assignment == null)
+        {
+            var userQuestion = TruncateChars(question, 3400);
+            return $"{userQuestion}\n\nPrevious question: {prior}";
+        }
+
+        var assignmentQuestion = TruncateChars(question, 1500);
+        var title = TruncateChars(assignment.Title, 200);
+        var description = TruncateChars(assignment.Description, 1700);
+        return $"{assignmentQuestion}\n\nPrevious question: {prior}\n\nAssignment title: {title}\nAssignment requirements: {description}";
     }
 
     private static bool IsSafeWebUrl(string value) =>
@@ -138,10 +212,14 @@ public class StudentCoursesController(ApplicationDbContext database, AIServiceCl
         history.Reverse();
 
         var retrievalQuestion = BuildRetrievalQuestion(question, assignment);
+        var previousStudentQuestion = history.LastOrDefault(m => !m.IsAssistant)?.Content;
+        var materialRetrievalQuestion = tutor
+            ? BuildMaterialRetrievalQuestion(question, assignment, previousStudentQuestion)
+            : retrievalQuestion;
         var sources = new List<CourseSource>();
         if (readyCount > 0)
         {
-            var response = await ai.PostJsonAsync<SourceRequest, SourceResponse>("rag/retrieve", new(retrievalQuestion, id, 20), ct);
+            var response = await ai.PostJsonAsync<SourceRequest, SourceResponse>("rag/retrieve", new(materialRetrievalQuestion, id, 20), ct);
             if (!response.Success || response.Data?.CourseId != id || response.Data.Results is null)
                 return AIUnavailable(id, "Course sources could not be searched right now. Check that the AI service is running and try again.");
 
@@ -172,7 +250,7 @@ public class StudentCoursesController(ApplicationDbContext database, AIServiceCl
             {
                 var shared = await ai.PostJsonAsync<SharedSourceRequest, SourceResponse>(
                     "rag/retrieve-shared",
-                    new(retrievalQuestion, id, course.EducationLevel.ToString(), course.GradeLevel, candidateIds, 20), ct);
+                    new(materialRetrievalQuestion, id, course.EducationLevel.ToString(), course.GradeLevel, candidateIds, 20), ct);
                 if (!shared.Success || shared.Data?.CourseId != id || shared.Data.Results is null)
                     return AIUnavailable(id, "Shared course sources could not be searched right now. Please try again later.");
 
@@ -283,7 +361,7 @@ public class StudentCoursesController(ApplicationDbContext database, AIServiceCl
 
     private static string LimitHistoryContent(string content)
     {
-        const int limit = 750;
+        const int limit = 1500;
         return content.Length <= limit ? content : content[..(char.IsHighSurrogate(content[limit - 1]) ? limit - 1 : limit)];
     }
 }
