@@ -45,8 +45,13 @@ public class CourseMaterialTests
   Assert.Equal(HttpStatusCode.NotFound,(await FormClient.PostAsync(other,route,new(){["shared"]="false"},$"/CourseMaterials/Index?courseId={f.CourseBId}")).StatusCode);
   using var student=await f.StudentAsync();
   Assert.Equal(HttpStatusCode.Redirect,(await student.PostAsync(route,new FormUrlEncodedContent(new Dictionary<string,string>()))).StatusCode);
-  Assert.Equal(HttpStatusCode.Redirect,(await FormClient.PostAsync(owner,route,new(){["shared"]="false"},$"/CourseMaterials/Index?courseId={f.CourseAId}")).StatusCode);
+  var materialsPage=$"/CourseMaterials/Index?courseId={f.CourseAId}";
+  Assert.Contains("name=\"shared\" value=\"false\"",await owner.GetStringAsync(materialsPage));
+  Assert.Equal(HttpStatusCode.Redirect,(await FormClient.PostAsync(owner,route,new(){["shared"]="false"},materialsPage)).StatusCode);
   Assert.False(await f.ReadAsync(db=>db.CourseMaterials.Where(m=>m.Id==material.Id).Select(m=>m.IsShared).SingleAsync()));
+  Assert.Contains("name=\"shared\" value=\"true\"",await owner.GetStringAsync(materialsPage));
+  Assert.Equal(HttpStatusCode.Redirect,(await FormClient.PostAsync(owner,route,new(){["shared"]="true"},materialsPage)).StatusCode);
+  Assert.True(await f.ReadAsync(db=>db.CourseMaterials.Where(m=>m.Id==material.Id).Select(m=>m.IsShared).SingleAsync()));
  }
  [Fact] public async Task AutomaticProcessingFailureKeepsStudentDownloadsAndCanBeRetried()
  {
