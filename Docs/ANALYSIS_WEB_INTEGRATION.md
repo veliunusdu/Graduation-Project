@@ -2,6 +2,8 @@
 
 Open a ZIP submission as its course teacher and choose **Start analysis**. The web app queues the request, shows Pending or Running while work is in progress, and shows Completed, Partial, or Failed after the service responds. A currently active analysis prevents a second concurrent request for the same submission. Changes to the submission invalidate results for the earlier version. Teacher grading remains a separate action.
 
+To check the teacher's assignment instructions before evaluating a student submission, use the separate [Test with AI Agent workflow](ASSIGNMENT_REVIEW.md).
+
 The worker posts the version 1.0.0 JSON request to `POST /api/v1/submission-analyses` on the configured Python AI service. The teacher panel uses the existing service URL and timeout. It requests Requirement, Code Review, Security, Judge and Feedback. The response must echo the request and submission IDs and report the outcome of each requested agent. The web app saves validated findings, the summary and the reported model versions with the run status. Evidence in the results database contains source paths and line ranges. Teacher grades remain separate.
 
 The web adapter reads supported UTF-8 source files directly from the ZIP without extracting or executing them. It supplies at most 32 source files, up to 64 KiB per file and 256 KiB of total source content. Unsupported, generated, binary, and oversized entries are reported as omissions. The existing upload size and storage rules still apply.

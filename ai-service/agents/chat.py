@@ -8,14 +8,17 @@ class AgentError(RuntimeError):
     """The installed chat model did not return a valid agent result."""
 
 
-def complete_json(schema: type[BaseModel], system: str, user: str) -> BaseModel:
+def complete_json(
+    schema: type[BaseModel], system: str, user: str, *,
+    think: bool = True, max_output: int = 1536, timeout: float | None = None,
+) -> BaseModel:
     """Ask the one installed chat model for schema-valid JSON."""
     payload = {
         "model": settings.TUTOR_MODEL,
         "stream": False,
-        "think": True,
+        "think": think,
         "keep_alive": 0,
-        "options": {"num_ctx": 8192, "num_predict": 1536, "temperature": 0, "seed": 42},
+        "options": {"num_ctx": 8192, "num_predict": max_output, "temperature": 0, "seed": 42},
         "format": schema.model_json_schema(),
         "messages": [
             {"role": "system", "content": system},
@@ -26,7 +29,7 @@ def complete_json(schema: type[BaseModel], system: str, user: str) -> BaseModel:
         response = requests.post(
             str(settings.OLLAMA_BASE_URL).rstrip("/") + "/api/chat",
             json=payload,
-            timeout=settings.OLLAMA_TIMEOUT_SECONDS,
+            timeout=settings.OLLAMA_TIMEOUT_SECONDS if timeout is None else min(timeout, settings.OLLAMA_TIMEOUT_SECONDS),
         )
         response.raise_for_status()
         data = response.json()

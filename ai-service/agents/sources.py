@@ -34,13 +34,21 @@ def select_sources(result: RetrievalResult, course_id: int) -> list[RetrievedChu
     return chosen
 
 
+def grounded_chunks(
+    question: str,
+    course_id: int,
+    retrieve: Callable[[RetrievalRequest], RetrievalResult] = retrieval_service.retrieve,
+) -> list[RetrievedChunk]:
+    result = retrieve(RetrievalRequest(question=question[:4000], course_id=course_id, top_k=5))
+    return select_sources(result, course_id)
+
+
 def grounded_sources(
     question: str,
     course_id: int,
     retrieve: Callable[[RetrievalRequest], RetrievalResult] = retrieval_service.retrieve,
 ) -> list[dict[str, str]]:
-    result = retrieve(RetrievalRequest(question=question[:4000], course_id=course_id, top_k=5))
     return [
         {"source_id": hit.metadata.chunk_id.strip(), "text": hit.text.strip()[:MAX_TEXT]}
-        for hit in select_sources(result, course_id)
+        for hit in grounded_chunks(question, course_id, retrieve)
     ]
