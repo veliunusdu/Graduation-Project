@@ -65,6 +65,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         analysis.HasIndex(a => new { a.SubmissionId, a.SubmissionVersion, a.Id });
         analysis.Property(a => a.ErrorCode).HasMaxLength(50);
         analysis.Property(a => a.OverallSummary).HasMaxLength(6000);
+        analysis.Property(a => a.FeedbackDraft).HasMaxLength(AIAnalysis.MaxFeedbackDraftLength);
         analysis.Property(a => a.ModelVersion).HasMaxLength(2048);
         var finding = builder.Entity<AIAnalysisFinding>();
         finding.HasOne(f => f.Analysis).WithMany(a => a.Findings).HasForeignKey(f => f.AIAnalysisId).OnDelete(DeleteBehavior.Cascade);

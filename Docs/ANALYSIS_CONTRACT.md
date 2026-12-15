@@ -76,6 +76,8 @@ An agent must also report files or portions it could not consider because of mod
 | findings | object array | Validated, unique findings; only successful agent output may contribute. |
 | overall_summary | string or null | Grounded summary, or null when unavailable. |
 | student_feedback | object or null | Feedback structure below; null if feedback was not requested or did not complete. |
+| feedback_draft | optional string or null | Editable teacher-only draft for a completed run. Not published automatically. |
+| suggested_grade | optional integer or null | Evidence-backed rubric suggestion from 0 to 100. Not the student's published grade. |
 | errors | object array | Explicit failures or dependency skips. Empty only when there are no such errors. |
 | warnings | string array | Non-empty warning strings, including limited coverage. |
 | metadata | object | Reproducibility and source coverage information. |

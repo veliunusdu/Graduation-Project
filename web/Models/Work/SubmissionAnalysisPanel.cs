@@ -5,6 +5,7 @@ namespace HomeworkPlatform.Web.Models.Work;
 public record SubmissionAnalysisPanel(int SubmissionId, bool CanAnalyze, AIAnalysis? Analysis, bool IsPreviousVersion)
 {
     public bool IsActive => Analysis?.Status is AnalysisStatus.Pending or AnalysisStatus.Running;
+    public bool CanPrefill => !IsPreviousVersion && Analysis?.Status == AnalysisStatus.Completed;
     public string? Message => Analysis?.ErrorCode switch
     {
         "interrupted" => "Analysis was interrupted. Start it again when ready.",

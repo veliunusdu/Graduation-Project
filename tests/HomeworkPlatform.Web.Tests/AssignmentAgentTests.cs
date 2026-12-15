@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using HomeworkPlatform.Web.Models.Domain;
 using HomeworkPlatform.Web.Services.AI;
 using HomeworkPlatform.Web.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -129,7 +130,7 @@ public class AssignmentAgentTests
     }
 
     [Fact]
-    public async Task SavedAssignmentIsCheckedWithoutSendingABrowserCourseId()
+    public async Task SavedAssignmentAndEvidenceUseTheTeachersCourseWithoutTrustingTheBrowser()
     {
         var handler = new Handler();
         using var f = await Fixture(handler);
@@ -137,26 +138,74 @@ public class AssignmentAgentTests
         handler.Reply = (_, _) => Task.FromResult(Json(new
         {
             status = "revise",
-            summary = "The task should mention a primary key.",
-            findings = new[] { "Ask for one example from the notes." },
-            source_ids = new[] { "c1" }
+            summary = "The author list needs a data source.",
+            findings = new[] { "Clarify where students should store author names." },
+            source_ids = new[] { "4:2" },
+            finding_evidence = new[] { new {
+                issue = "Clarify where students should store author names.",
+                assignment_section = "description",
+                assignment_quote = "List books and their authors.",
+                course = new { source_id = "4:2", material_id = 4, page_number = 2,
+                    quote = "The author list joins books with stored author data." }
+            } }
         }));
         await f.ReadAsync(async db =>
         {
             var assignment = await db.Assignments.SingleAsync(a => a.Id == f.AssignmentAId);
-            assignment.Description = "Explain a primary key.";
+            assignment.Description = "Create Books and Loans. List books and their authors.";
+            assignment.LearningObjectives = "Practice relational modelling.";
+            assignment.Requirements.Add(new AssignmentRequirement { Title = "Model loans", Description = "Link loans to books.", Weight = 80, Order = 1 });
+            assignment.RubricCriteria.Add(new AssignmentRubricCriterion { Criterion = "Accuracy", Description = "Verify query results.", Points = 100, Order = 1 });
+            assignment.Attachments.Add(new AssignmentAttachment { OriginalFileName = "notes.txt", StoredFileName = "attachment.txt" });
             await db.SaveChangesAsync();
             return true;
         });
         var response = await FormClient.PostAsync(teacher, $"/Assignments/Check/{f.AssignmentAId}", new() { ["course_id"] = f.CourseBId.ToString() }, $"/Assignments/Details/{f.AssignmentAId}");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var html = await response.Content.ReadAsStringAsync();
-        Assert.Contains("The task should mention a primary key.", html);
-        Assert.Contains("Ask for one example from the notes.", html);
+        Assert.Contains("The author list needs a data source.", html);
+        Assert.Contains("Clarify where students should store author names.", html);
+        Assert.Contains("<q>List books and their authors.</q>", html);
+        Assert.Contains("Course material, page 2", html);
+        Assert.Contains("<q>The author list joins books with stored author data.</q>", html);
+        Assert.Contains("Assignment attachment contents are not checked.", html);
         var request = Assert.Single(handler.Requests);
         Assert.Equal("/assignments/review", request.Path);
         using var payload = JsonDocument.Parse(request.Body);
         Assert.Equal(f.CourseAId, payload.RootElement.GetProperty("context").GetProperty("course_id").GetInt32());
         Assert.False(payload.RootElement.TryGetProperty("course_id", out _));
+        Assert.Equal("Practice relational modelling.", payload.RootElement.GetProperty("learning_objectives").GetString());
+        Assert.Equal("Link loans to books.", payload.RootElement.GetProperty("requirements")[0].GetProperty("description").GetString());
+        Assert.Equal(100, payload.RootElement.GetProperty("rubric")[0].GetProperty("points").GetInt32());
+        Assert.Equal(1, payload.RootElement.GetProperty("attachment_count").GetInt32());
+        Assert.DoesNotContain("attachment.txt", request.Body);
+    }
+
+    [Theory]
+    [InlineData("ready", "No issue was found in the saved instructions.")]
+    [InlineData("no_source", "There is not enough course material for this assignment.")]
+    public async Task EmptyFindingListsRenderTheCorrectOutcome(string status, string summary)
+    {
+        var handler = new Handler
+        {
+            Reply = (_, _) => Task.FromResult(Json(new { status, summary, findings = Array.Empty<string>() }))
+        };
+        using var f = await Fixture(handler);
+        using var teacher = await f.TeacherAsync();
+        await f.ReadAsync(async db =>
+        {
+            var assignment = await db.Assignments.SingleAsync(a => a.Id == f.AssignmentAId);
+            assignment.Description = "";
+            assignment.Requirements.Add(new AssignmentRequirement { Title = "Keys",
+                Description = "Explain how relational keys identify records.", Weight = 100, Order = 1 });
+            await db.SaveChangesAsync();
+            return true;
+        });
+        var response = await FormClient.PostAsync(teacher, $"/Assignments/Check/{f.AssignmentAId}", new(), $"/Assignments/Details/{f.AssignmentAId}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains($"<strong>{status}</strong>", html);
+        Assert.Contains(summary, html);
+        Assert.DoesNotContain("The test agent could not check", html);
     }
 }

@@ -8,6 +8,7 @@ from agents.author import DraftRequest, DraftResponse, draft
 from agents.chat import AgentError
 from agents.reviewer import ReviewRequest, ReviewResponse, review
 from agents.submission_analysis import analyze_submission
+from agents.submission_suggestions import with_teacher_suggestions
 from config.settings import settings
 from schemas.submission_analysis import (
     SubmissionAnalysisRequest,
@@ -188,4 +189,5 @@ def tutor_answer(request: TutorRequest):
 @app.post("/api/v1/submission-analyses", response_model=SubmissionAnalysisResponse)
 async def create_submission_analysis(request: SubmissionAnalysisRequest):
     """Run the multi-agent submission analysis pipeline (Requirement, Code Review, Security, Judge, Feedback)."""
-    return await run_in_threadpool(analyze_submission, request)
+    result = await run_in_threadpool(analyze_submission, request)
+    return with_teacher_suggestions(request, result)

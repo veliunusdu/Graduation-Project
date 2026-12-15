@@ -97,8 +97,14 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
     public record DraftResponse(string Status, string? Title, string? Description, string? Difficulty,
         List<string>? LearningObjectives, List<AssignmentRequirementForm>? Requirements, List<AssignmentRubricForm>? Rubric);
     private record DraftIdentity(Guid Id, int CourseId, string TeacherId);
-    public record ReviewRequest(string Title, string Description, AgentContext Context);
-    public record ReviewResponse(string Status, string Summary, List<string>? Findings, List<string>? SourceIds);
+    public record ReviewRequirement(string Title, string Description, int Weight);
+    public record ReviewCriterion(string Criterion, string Description, int Points);
+    public record ReviewRequest(string Title, string Description, AgentContext Context, string LearningObjectives,
+        ReviewRequirement[] Requirements, ReviewCriterion[] Rubric, int AttachmentCount);
+    public record ReviewCourseEvidence(string SourceId, int MaterialId, int PageNumber, string Quote);
+    public record ReviewFinding(string Issue, string AssignmentSection, string AssignmentQuote, ReviewCourseEvidence? Course);
+    public record ReviewResponse(string Status, string Summary, List<string>? Findings, List<string>? SourceIds,
+        List<ReviewFinding>? FindingEvidence);
 
     [HttpPost]
     public async Task<IActionResult> Draft([FromQuery] int courseId, [FromForm] string? topic,
@@ -203,13 +209,21 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
     {
         var assignment = await Owned.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id, cancellationToken);
         if (assignment == null) return NotFound();
-        if (string.IsNullOrWhiteSpace(assignment.Title) || string.IsNullOrWhiteSpace(assignment.Description))
+        if (string.IsNullOrWhiteSpace(assignment.Title) || (string.IsNullOrWhiteSpace(assignment.Description)
+            && !assignment.Requirements.Any(r => !string.IsNullOrWhiteSpace(r.Title) || !string.IsNullOrWhiteSpace(r.Description))))
         {
             ViewData["ReviewError"] = "Add a title and requirements before testing this assignment.";
             return View("Details", assignment);
         }
         var result = await ai.PostJsonAsync<ReviewRequest, ReviewResponse>("assignments/review",
-            new(assignment.Title, assignment.Description, new(assignment.CourseId, assignment.Course.EducationLevel.ToString(), assignment.Course.GradeLevel)), cancellationToken);
+            new(assignment.Title, assignment.Description,
+                new(assignment.CourseId, assignment.Course.EducationLevel.ToString(), assignment.Course.GradeLevel),
+                assignment.LearningObjectives,
+                assignment.Requirements.OrderBy(r => r.Order).ThenBy(r => r.Id)
+                    .Select(r => new ReviewRequirement(r.Title, r.Description, r.Weight)).ToArray(),
+                assignment.RubricCriteria.OrderBy(r => r.Order).ThenBy(r => r.Id)
+                    .Select(r => new ReviewCriterion(r.Criterion, r.Description, r.Points)).ToArray(),
+                assignment.Attachments.Count), cancellationToken);
         if (!result.Success || result.Data == null || result.Data.Status is not ("ready" or "revise" or "no_source")
             || string.IsNullOrWhiteSpace(result.Data.Summary))
             ViewData["ReviewError"] = "The test agent could not check this assignment. Check that the AI service is running and try again.";
@@ -352,7 +366,7 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
     }
 
     [HttpPost]
-    public async Task<IActionResult> AnalyzeSubmission([FromRoute] int id, CancellationToken ct)
+    public async Task<IActionResult> AnalyzeSubmission([FromRoute] int id, [FromForm] bool renderPanel, CancellationToken ct)
     {
         var submission = await GetOwnedSubmissionAsync(id, ct);
         if (submission == null) return NotFound();
@@ -372,6 +386,8 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
                 // Another request queued analysis for this submission first.
             }
         }
+        if (renderPanel)
+            return await SubmissionAnalysisStatus(id, ct);
         return RedirectToAction(nameof(Submission), new { id });
     }
 

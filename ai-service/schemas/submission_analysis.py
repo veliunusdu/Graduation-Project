@@ -172,4 +172,6 @@ class SubmissionAnalysisResponse(BaseModel):
     requirement_results: list[RequirementCheckResult]
     findings: list[AnalysisFinding]
     overall_summary: str | None = None
+    feedback_draft: str | None = Field(default=None, max_length=4500)
+    suggested_grade: StrictInt | None = Field(default=None, ge=0, le=100)
     metadata: AnalysisMetadata = Field(default_factory=AnalysisMetadata)
