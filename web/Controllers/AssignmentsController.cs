@@ -352,7 +352,7 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
     }
 
     [HttpPost]
-    public async Task<IActionResult> AnalyzeSubmission([FromRoute] int id, CancellationToken ct)
+    public async Task<IActionResult> AnalyzeSubmission([FromRoute] int id, [FromForm] bool renderPanel, CancellationToken ct)
     {
         var submission = await GetOwnedSubmissionAsync(id, ct);
         if (submission == null) return NotFound();
@@ -372,6 +372,8 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
                 // Another request queued analysis for this submission first.
             }
         }
+        if (renderPanel)
+            return await SubmissionAnalysisStatus(id, ct);
         return RedirectToAction(nameof(Submission), new { id });
     }
 

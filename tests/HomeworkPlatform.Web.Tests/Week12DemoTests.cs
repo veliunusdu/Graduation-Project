@@ -19,6 +19,7 @@ public class Week12DemoTests
     private const string AssignmentTitle = "Sum Positive Scores";
     private const string Instructions = "Write sum_positive_scores(scores) to add only strictly positive integers. Return 0 when no values qualify.";
     private const string Feedback = "Filter out negative scores before summing and test an empty list.";
+    private const string FeedbackDraft = "Review the positive-score filter.";
     private const string FindingTitle = "Negative scores are included";
     private const string DemoTeacher = "week12-teacher@example.test";
     private const string DemoStudent = "week12-student@example.test";
@@ -103,10 +104,14 @@ public class Week12DemoTests
         Assert.Equal(1, report.RootElement.GetProperty("submissions").GetInt32());
         Assert.Equal(1, report.RootElement.GetProperty("completed").GetInt32());
         Assert.Equal(0, report.RootElement.GetProperty("partial").GetInt32());
+        Assert.Contains("solution.py:2", analysis);
+        Assert.Contains("data-analysis-prefill=\"feedback\"", analysis);
+        Assert.Matches("data-suggested-grade=\"(?:[0-9]|[1-9][0-9])\"", analysis);
         if (!useLiveService)
         {
             Assert.Contains(FindingTitle, analysis);
-            Assert.Contains("solution.py:2", analysis);
+            Assert.Contains(FeedbackDraft, analysis);
+            Assert.Contains("data-suggested-grade=\"50\"", analysis);
             var issue = Assert.Single(report.RootElement.GetProperty("commonIssues").EnumerateArray());
             Assert.Equal("requirements", issue.GetProperty("category").GetString());
             Assert.Equal(1, issue.GetProperty("count").GetInt32());
@@ -114,16 +119,24 @@ public class Week12DemoTests
 
         var beforeGrade = await student.GetStringAsync($"/Submissions/Details/{submissionId}");
         Assert.Contains("Awaiting review", beforeGrade);
+        Assert.DoesNotContain(FeedbackDraft, beforeGrade);
         Assert.Equal(HttpStatusCode.Redirect, (await FormClient.PostAsync(teacher, $"/Assignments/Review/{submissionId}",
             new() { ["Grade"] = "80", ["Feedback"] = Feedback }, review)).StatusCode);
         var afterGrade = await student.GetStringAsync($"/Submissions/Details/{submissionId}");
         Assert.Contains("<b>80</b>", afterGrade);
         Assert.Contains(Feedback, afterGrade);
+        Assert.DoesNotContain(FeedbackDraft, afterGrade);
         using var finalScope = app.Services.CreateScope();
         var db = finalScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         Assert.Equal(MaterialStatus.Ready, (await db.CourseMaterials.SingleAsync()).Status);
         Assert.Equal(80, (await db.Submissions.SingleAsync()).TeacherGrade);
-        Assert.Equal(AnalysisStatus.Completed, (await db.AIAnalyses.SingleAsync()).Status);
+        var storedAnalysis = await db.AIAnalyses.SingleAsync();
+        Assert.Equal(AnalysisStatus.Completed, storedAnalysis.Status);
+        if (!useLiveService)
+        {
+            Assert.Equal(50, storedAnalysis.SuggestedGrade);
+            Assert.Equal(FeedbackDraft, storedAnalysis.FeedbackDraft);
+        }
     }
 
     private static async Task<HttpResponseMessage> UploadAsync(HttpClient client, string action, string page, string name)
@@ -208,13 +221,14 @@ public class Week12DemoTests
                 contract_version = "1.0.0", request_id = root.GetProperty("request_id").GetString(), analysis_id = "demo-run",
                 submission_id = root.GetProperty("submission_id").GetInt32(), status = "completed",
                 agent_runs = agents.Select(agent => new { agent_type = agent, status = "completed" }).ToArray(),
-                requirement_results = new[] { new { requirement_id = requirementId, status = "not_met",
+                requirement_results = new[] { new { requirement_id = requirementId, status = "partially_met",
                     explanation = "The method sums all scores.", evidence, finding_ids = new[] { "demo-finding" } } },
                 findings = new[] { new { finding_id = "demo-finding", agent_type = "requirement", category = "requirements",
                     severity = "medium", status = "needs_review", requirement_id = requirementId, title = FindingTitle,
                     description = "Negative inputs are added to the total.", evidence, suggestion = Feedback,
                     contributing_agents = new[] { "requirement" } } },
                 overall_summary = "Filter the scores before summing.",
+                feedback_draft = FeedbackDraft, suggested_grade = 50,
                 metadata = new { model_versions = new[] { new { name = "week12-demo-response" } } }
             });
         }

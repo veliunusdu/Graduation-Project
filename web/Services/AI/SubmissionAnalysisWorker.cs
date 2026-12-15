@@ -109,8 +109,12 @@ internal sealed class SubmissionAnalysisWorker(IServiceScopeFactory scopeFactory
         var reply = await ai.PostJsonAsync<SubmissionAnalysisContract.Request, SubmissionAnalysisContract.Response>(
             SubmissionAnalysisContract.Endpoint, request, ct);
         if (!reply.Success)
-            return new(AnalysisStatus.Failed, reply.Error?.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NotImplemented
-                ? "endpoint_unavailable" : "service_error");
+            return new(AnalysisStatus.Failed, reply.Error switch
+            {
+                { StatusCode: HttpStatusCode.NotFound or HttpStatusCode.NotImplemented } => "endpoint_unavailable",
+                { Code: "invalid_response" } => "invalid_response",
+                _ => "service_error"
+            });
         var result = SubmissionAnalysisContract.ValidateResult(request, reply.Data);
         return result?.Status switch
         {
@@ -132,10 +136,13 @@ internal sealed class SubmissionAnalysisWorker(IServiceScopeFactory scopeFactory
         var finished = DateTime.UtcNow;
         var summary = outcome.Result?.OverallSummary;
         var modelVersion = outcome.Result?.ModelVersion;
+        var feedbackDraft = outcome.Result?.FeedbackDraft;
+        var suggestedGrade = outcome.Result?.SuggestedGrade;
         var updated = await db.AIAnalyses.Where(a => a.Id == id && a.Status == AnalysisStatus.Running && a.StartedAt == claimedAt)
             .ExecuteUpdateAsync(set => set.SetProperty(a => a.Status, outcome.Status)
                 .SetProperty(a => a.ErrorCode, outcome.Error).SetProperty(a => a.CompletedAt, finished)
-                .SetProperty(a => a.OverallSummary, summary).SetProperty(a => a.ModelVersion, modelVersion), ct);
+                .SetProperty(a => a.OverallSummary, summary).SetProperty(a => a.ModelVersion, modelVersion)
+                .SetProperty(a => a.FeedbackDraft, feedbackDraft).SetProperty(a => a.SuggestedGrade, suggestedGrade), ct);
         if (updated == 1 && outcome.Result?.Findings is { Count: > 0 } findings)
         {
             foreach (var finding in findings) finding.AIAnalysisId = id;

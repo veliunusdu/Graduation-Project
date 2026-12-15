@@ -31,7 +31,7 @@ Run from the solution directory.
 dotnet test .\HomeworkPlatform.sln --filter 'FullyQualifiedName~Week12DemoTests'
 ```
 
-The default run uses deterministic HTTP responses for material processing and analysis. It exercises the ASP.NET routes, temporary SQLite database, file uploads, background queue, result storage, analytics UI/API, and teacher review. It verifies exactly one demo finding and that the grade comes from the teacher form.
+The default run uses deterministic HTTP responses for material processing and analysis. It exercises the ASP.NET routes, temporary SQLite database, file uploads, background queue, result storage, analytics UI/API, and teacher review. It verifies one demo finding, a private feedback draft and 50/100 suggestion, and that only the teacher's independently saved 80/100 grade and feedback reach the student.
 
 To use the real Python service on the same computer, start a separate local instance with a fresh vector database after the team's `POST /api/v1/submission-analyses` endpoint and Ollama models are available. From the solution directory, in the AI service terminal:
 
@@ -51,4 +51,4 @@ try {
 }
 ```
 
-The live test checks that the route is registered and requires the analysis to complete. Findings and wording can vary between live runs. Use the isolated vector database because its course IDs come from the test application's temporary SQLite database.
+The live test requires a completed analysis, evidence at `solution.py:2`, a draft, and a suggested score below full credit for the incorrect submission. The student's page must remain pending until the teacher saves. Use the isolated vector database because its course IDs come from the test application's temporary SQLite database.

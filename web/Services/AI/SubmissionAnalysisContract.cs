@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using HomeworkPlatform.Web.Models.Domain;
 using static HomeworkPlatform.Web.Services.AI.SubmissionAnalysisArchive;
 
@@ -32,9 +33,10 @@ internal static class SubmissionAnalysisContract
     internal record Metadata(List<ModelIdentity?>? ModelVersions);
     internal record Response(string? ContractVersion, string? RequestId, string? AnalysisId, int SubmissionId,
         string? Status, List<AgentRun?>? AgentRuns, JsonElement RequirementResults, List<Finding?>? Findings,
-        string? OverallSummary, Metadata? Metadata);
+        string? OverallSummary, Metadata? Metadata, string? FeedbackDraft = null,
+        [property: JsonNumberHandling(JsonNumberHandling.Strict)] int? SuggestedGrade = null);
     internal record ValidatedResult(AnalysisStatus Status, string? OverallSummary, string? ModelVersion,
-        List<AIAnalysisFinding> Findings);
+        List<AIAnalysisFinding> Findings, string? FeedbackDraft, int? SuggestedGrade);
 
     public static Request Create(AIAnalysis analysis, Result archive)
     {
@@ -82,7 +84,9 @@ internal static class SubmissionAnalysisContract
         if (response == null || response.ContractVersion != Version || response.RequestId != request.RequestId
             || response.SubmissionId != request.SubmissionId || string.IsNullOrWhiteSpace(response.AnalysisId)
             || response.AgentRuns?.Count != request.RequestedAgents.Length || response.Findings is not { Count: <= 200 }
-            || response.RequirementResults.ValueKind != JsonValueKind.Array || response.OverallSummary?.Length > 6000)
+            || response.RequirementResults.ValueKind != JsonValueKind.Array || response.OverallSummary?.Length > 6000
+            || response.FeedbackDraft?.Length > AIAnalysis.MaxFeedbackDraftLength
+            || response.SuggestedGrade is < 0 or > 100)
             return null;
         var runs = response.AgentRuns;
         if (!request.RequestedAgents.All(agent => runs.Count(run => run?.AgentType == agent) == 1)
@@ -113,8 +117,11 @@ internal static class SubmissionAnalysisContract
         if (models.Length > 2048) return null;
 
         var findings = ReadFindings(request, response.Findings, completed);
+        var feedback = status == AnalysisStatus.Completed && !string.IsNullOrWhiteSpace(response.FeedbackDraft)
+            ? response.FeedbackDraft.Trim() : null;
         return findings == null ? null : new(status.Value, response.OverallSummary?.Trim(),
-            models.Length == 0 ? null : models, findings);
+            models.Length == 0 ? null : models, findings, feedback,
+            status == AnalysisStatus.Completed ? response.SuggestedGrade : null);
     }
 
     private static List<AIAnalysisFinding>? ReadFindings(Request request, List<Finding?> findings, HashSet<string> completed)

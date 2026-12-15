@@ -67,9 +67,12 @@ public class SubmissionAnalysisTests
         Assert.Contains("Review the input handling.", completed);
         Assert.Contains("project/main.cs:1", completed);
         Assert.DoesNotContain("class Program {}", completed);
+        Assert.DoesNotContain("data-analysis-prefill", completed);
         var saved = Assert.Single(await fixture.ReadAsync(db => db.AIAnalyses.Include(a => a.Findings).ToListAsync()));
         Assert.Equal("qwen3:8b (sha256:test)", saved.ModelVersion);
         Assert.Equal("Review the input handling.", saved.OverallSummary);
+        Assert.Null(saved.FeedbackDraft);
+        Assert.Null(saved.SuggestedGrade);
         var finding = Assert.Single(saved.Findings);
         Assert.Equal("validation", finding.Category);
         Assert.Equal("needs_review", finding.Status);
@@ -82,14 +85,97 @@ public class SubmissionAnalysisTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(100)]
+    [InlineData(null)]
+    public async Task SuggestionsStayOnTheirAnalysisVersionAndDoNotPublishAReview(int? grade)
+    {
+        const string draft = "Explain <validation>.\nAdd one test.";
+        using var handler = new AnalysisHandler((_, body, _) => Task.FromResult(Reply(body, suggestions: new()
+        {
+            ["feedback_draft"] = $" {draft} ", ["suggested_grade"] = grade
+        })));
+        using var fixture = await CreateFixture(handler);
+        await AttachZip(fixture);
+        using var teacher = await fixture.TeacherAsync();
+        using var student = await fixture.StudentAsync();
+        var id = fixture.SubmissionAId;
+        var page = $"/Assignments/Submission/{id}";
+        var action = $"/Assignments/AnalyzeSubmission/{id}";
+        var status = $"/Assignments/SubmissionAnalysisStatus/{id}";
+
+        using var queued = await FormClient.PostAsync(teacher, action, new() { ["renderPanel"] = "true" }, page);
+        Assert.Equal(HttpStatusCode.OK, queued.StatusCode);
+        var partial = await queued.Content.ReadAsStringAsync();
+        Assert.Contains("data-analysis-state", partial);
+        Assert.DoesNotContain("id=\"Feedback\"", partial);
+
+        var completed = await WaitForStatus(teacher, status, "Completed");
+        Assert.Contains("data-analysis-prefill=\"feedback\"", completed);
+        Assert.Contains("Explain &lt;validation&gt;.", completed);
+        if (grade.HasValue)
+            Assert.Contains($"data-suggested-grade=\"{grade}\"", completed);
+        else
+            Assert.DoesNotContain("data-analysis-prefill=\"grade\"", completed);
+
+        var analysis = Assert.Single(await fixture.ReadAsync(db => db.AIAnalyses.ToListAsync()));
+        var submission = await fixture.ReadAsync(db => db.Submissions.SingleAsync(s => s.Id == id));
+        Assert.Equal(submission.UpdatedAt, analysis.SubmissionVersion);
+        Assert.Equal(draft, analysis.FeedbackDraft);
+        Assert.Equal(grade, analysis.SuggestedGrade);
+        Assert.Null(submission.TeacherFeedback);
+        Assert.Null(submission.TeacherGrade);
+        Assert.Null(submission.ReviewedAt);
+        Assert.Contains("Awaiting review", await student.GetStringAsync($"/Submissions/Details/{id}"));
+
+        // A failed manual save keeps attempted input; a later explicit save publishes only the teacher's values.
+        var review = $"/Assignments/Review/{id}";
+        using var invalid = await FormClient.PostAsync(teacher, review, new() { ["Grade"] = "101", ["Feedback"] = "My feedback" }, page);
+        var invalidHtml = await invalid.Content.ReadAsStringAsync();
+        Assert.Contains("value=\"101\"", invalidHtml);
+        Assert.Contains(">My feedback</textarea>", invalidHtml);
+        using var saved = await FormClient.PostAsync(teacher, review, new() { ["Grade"] = "74", ["Feedback"] = "My feedback" }, page);
+        Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+        var savedReview = await fixture.ReadAsync(db => db.Submissions.SingleAsync(s => s.Id == id));
+        Assert.Equal("My feedback", savedReview.TeacherFeedback);
+        Assert.Equal(74, savedReview.TeacherGrade);
+        Assert.NotNull(savedReview.ReviewedAt);
+
+        await using var scope = fixture.App.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await db.Submissions.Where(s => s.Id == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.UpdatedAt, submission.UpdatedAt.AddSeconds(1)));
+        var stale = await teacher.GetStringAsync(status);
+        Assert.Contains("earlier version of the submission", stale);
+        Assert.DoesNotContain("data-analysis-prefill", stale);
+        Assert.DoesNotContain("Explain &lt;validation&gt;.", stale);
+        Assert.Equal(draft, (await db.AIAnalyses.SingleAsync()).FeedbackDraft);
+    }
+
+    [Theory]
     [InlineData("missing", "Failed", "endpoint is unavailable")]
     [InlineData("wrong-id", "Failed", "invalid analysis result")]
     [InlineData("unknown-evidence", "Failed", "invalid analysis result")]
     [InlineData("partial", "Partial", "Some analysis agents did not complete")]
+    [InlineData("oversized-feedback", "Failed", "invalid analysis result")]
+    [InlineData("negative-grade", "Failed", "invalid analysis result")]
+    [InlineData("oversized-grade", "Failed", "invalid analysis result")]
+    [InlineData("fractional-grade", "Failed", "invalid analysis result")]
+    [InlineData("string-grade", "Failed", "invalid analysis result")]
     public async Task IncompleteServiceOutcomesAreVisible(string outcome, string status, string message)
     {
+        Dictionary<string, object?>? suggestions = outcome switch
+        {
+            "partial" => new() { ["feedback_draft"] = "Incomplete draft", ["suggested_grade"] = 80 },
+            "oversized-feedback" => new() { ["feedback_draft"] = new string('x', 10001) },
+            "negative-grade" => new() { ["suggested_grade"] = -1 },
+            "oversized-grade" => new() { ["suggested_grade"] = 101 },
+            "fractional-grade" => new() { ["suggested_grade"] = 72.5 },
+            "string-grade" => new() { ["suggested_grade"] = "72" },
+            _ => null
+        };
         using var handler = new AnalysisHandler((_, body, _) => Task.FromResult(outcome == "missing"
-            ? new HttpResponseMessage(HttpStatusCode.NotFound) : Reply(body, outcome)));
+            ? new HttpResponseMessage(HttpStatusCode.NotFound) : Reply(body, outcome, suggestions)));
         using var fixture = await CreateFixture(handler);
         await AttachZip(fixture);
         using var teacher = await fixture.TeacherAsync();
@@ -99,6 +185,10 @@ public class SubmissionAnalysisTests
         var html = await WaitForStatus(teacher, $"/Assignments/SubmissionAnalysisStatus/{id}", status);
         Assert.Contains(message, html);
         Assert.Contains("Run analysis again", html);
+        Assert.DoesNotContain("data-analysis-prefill", html);
+        var analysis = Assert.Single(await fixture.ReadAsync(db => db.AIAnalyses.ToListAsync()));
+        Assert.Null(analysis.FeedbackDraft);
+        Assert.Null(analysis.SuggestedGrade);
         var savedFindings = await fixture.ReadAsync(db => db.AIAnalysisFindings.CountAsync());
         Assert.Equal(outcome == "partial" ? 1 : 0, savedFindings);
     }
@@ -156,13 +246,12 @@ public class SubmissionAnalysisTests
         writer.Write(text);
     }
 
-    private static HttpResponseMessage Reply(string body, string outcome = "completed")
+    private static HttpResponseMessage Reply(string body, string outcome = "completed",
+        Dictionary<string, object?>? suggestions = null)
     {
         using var request = JsonDocument.Parse(body);
         var root = request.RootElement;
-        return new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent(JsonSerializer.Serialize(new
+        var response = JsonSerializer.SerializeToNode(new
             {
                 contract_version = "1.0.0",
                 request_id = root.GetProperty("request_id").GetString(),
@@ -198,7 +287,13 @@ public class SubmissionAnalysisTests
                         suggestion = "Document the expected input.", contributing_agents = new[] { "requirement" }
                     }
                 }
-            }), System.Text.Encoding.UTF8, "application/json")
+            })!.AsObject();
+        if (suggestions != null)
+            foreach (var (key, value) in suggestions)
+                response[key] = JsonSerializer.SerializeToNode(value);
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(response.ToJsonString(), System.Text.Encoding.UTF8, "application/json")
         };
     }
 

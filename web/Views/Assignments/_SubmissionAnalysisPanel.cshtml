@@ -14,6 +14,28 @@
     }
     @if (Model.Analysis is { } analysis)
     {
+        @if (Model.CanPrefill && (analysis.FeedbackDraft != null || analysis.SuggestedGrade.HasValue))
+        {
+            <section class="border rounded p-3 mb-3">
+                <h4 class="h6">AI suggestions for teacher review</h4>
+                <p class="small ep-muted">Prefill an empty field, edit it as needed, then save grade and feedback to publish your review.</p>
+                @if (analysis.FeedbackDraft is { } draft)
+                {
+                    <h5 class="h6">Feedback draft</h5>
+                    <pre class="ep-review-content" data-analysis-feedback>@draft</pre>
+                    <button class="btn btn-sm btn-light mb-2" type="button" data-analysis-prefill="feedback">Prefill feedback</button>
+                }
+                @if (analysis.SuggestedGrade is { } grade)
+                {
+                    <p class="mb-1"><strong>Suggested rubric score:</strong> @grade / 100</p>
+                    <button class="btn btn-sm btn-light" type="button" data-analysis-prefill="grade" data-suggested-grade="@grade">Prefill grade</button>
+                }
+            </section>
+        }
+        @if (Model.CanPrefill && !analysis.SuggestedGrade.HasValue)
+        {
+            <p class="small ep-muted">No rubric score was suggested. You can grade this submission manually.</p>
+        }
         @if (!string.IsNullOrWhiteSpace(analysis.ModelVersion))
         {
             <p class="small text-break"><strong>Models</strong> @analysis.ModelVersion</p>
@@ -51,7 +73,7 @@
     }
     @if (Model.CanAnalyze && !Model.IsActive)
     {
-        <form asp-action="AnalyzeSubmission" asp-route-id="@Model.SubmissionId" method="post">
+        <form asp-action="AnalyzeSubmission" asp-route-id="@Model.SubmissionId" method="post" data-analysis-run>
             <button class="btn btn-ai" type="submit">@(Model.Analysis == null ? "Start analysis" : "Run analysis again")</button>
         </form>
     }

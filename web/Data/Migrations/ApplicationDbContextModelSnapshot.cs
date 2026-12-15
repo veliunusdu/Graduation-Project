@@ -126,6 +126,10 @@ namespace HomeworkPlatform.Web.Data.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("FeedbackDraft")
+                        .HasMaxLength(10000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ModelVersion")
                         .HasMaxLength(2048)
                         .HasColumnType("TEXT");
@@ -151,6 +155,9 @@ namespace HomeworkPlatform.Web.Data.Migrations
 
                     b.Property<DateTime>("SubmissionVersion")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("SuggestedGrade")
+                        .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 
