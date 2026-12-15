@@ -1,8 +1,47 @@
 @model HomeworkPlatform.Web.Models.Work.AssignmentForm
+@using HomeworkPlatform.Web.Models.Domain
 <div asp-validation-summary="All" class="text-danger" role="alert"></div>
 <div class="mb-3"><label asp-for="Title">Assignment title</label><input asp-for="Title" class="form-control" /><span asp-validation-for="Title" class="text-danger"></span></div>
 <div class="mb-3"><label asp-for="DueDate">Due date</label><input asp-for="DueDate" type="date" class="form-control" /><span asp-validation-for="DueDate" class="text-danger"></span></div>
-<div class="mb-3"><label asp-for="Description">Requirements</label><textarea asp-for="Description" class="form-control" rows="8" placeholder="Explain what students need to do and submit."></textarea><span asp-validation-for="Description" class="text-danger"></span></div>
+<div class="mb-3"><label asp-for="Description">@(Model.Draft == null ? "Requirements" : "Assignment description")</label><textarea asp-for="Description" class="form-control" rows="8" placeholder="Explain what students need to do and submit."></textarea><span asp-validation-for="Description" class="text-danger"></span></div>
+@if (Model.Draft is { } draft)
+{
+    <input asp-for="Draft!.Token" type="hidden" />
+    <div class="mb-3">
+        <label asp-for="Draft!.Difficulty">Difficulty</label>
+        <select asp-for="Draft!.Difficulty" asp-items="Html.GetEnumSelectList<Difficulty>()" class="form-select"></select>
+    </div>
+    <div class="mb-3">
+        <label asp-for="Draft!.LearningObjectives">Learning objectives</label>
+        <textarea asp-for="Draft!.LearningObjectives" class="form-control" rows="4" placeholder="One objective per line"></textarea>
+    </div>
+    <h2 class="h5">Assignment requirements</h2>
+    @for (var i = 0; i < draft.Requirements.Count; i++)
+    {
+        <fieldset class="border rounded p-3 mb-3">
+            <legend class="h6">Requirement @(i + 1)</legend>
+            <label asp-for="Draft!.Requirements[i].Title">Title</label>
+            <input asp-for="Draft!.Requirements[i].Title" class="form-control mb-2" />
+            <label asp-for="Draft!.Requirements[i].Description">Description</label>
+            <textarea asp-for="Draft!.Requirements[i].Description" class="form-control mb-2" rows="2"></textarea>
+            <label asp-for="Draft!.Requirements[i].Weight">Weight</label>
+            <input asp-for="Draft!.Requirements[i].Weight" class="form-control" />
+        </fieldset>
+    }
+    <h2 class="h5">Grading rubric</h2>
+    @for (var i = 0; i < draft.Rubric.Count; i++)
+    {
+        <fieldset class="border rounded p-3 mb-3">
+            <legend class="h6">Criterion @(i + 1)</legend>
+            <label asp-for="Draft!.Rubric[i].Criterion">Criterion</label>
+            <input asp-for="Draft!.Rubric[i].Criterion" class="form-control mb-2" />
+            <label asp-for="Draft!.Rubric[i].Description">Description</label>
+            <textarea asp-for="Draft!.Rubric[i].Description" class="form-control mb-2" rows="2"></textarea>
+            <label asp-for="Draft!.Rubric[i].Points">Points</label>
+            <input asp-for="Draft!.Rubric[i].Points" class="form-control" />
+        </fieldset>
+    }
+}
 <div class="ep-attachment-upload mb-3"><label asp-for="Attachments">Requirements attachments (optional)</label><p class="small ep-muted">Add PDF, DOCX, PPTX or TXT files. Up to 5 attachments per assignment; new uploads may total 20 MB.</p><input asp-for="Attachments" type="file" multiple accept=".pdf,.docx,.pptx,.txt" class="form-control" /><span asp-validation-for="Attachments" class="text-danger"></span></div>
 @if(Model.ExistingAttachments.Count>0){<div class="mb-3"><h2>Current attachments</h2>@foreach(var file in Model.ExistingAttachments){<div class="ep-attachment"><a asp-controller="AssignmentFiles" asp-action="Download" asp-route-id="@file.Id">@file.OriginalFileName</a><span class="small ep-muted">@((file.FileSize/1024.0).ToString("0.0")) KB</span></div>}<p class="small ep-muted mt-2">Existing attachments are kept when you save changes.</p></div>}
-<button class="btn btn-primary" type="submit">Save assignment</button>
+<button class="btn btn-primary" type="submit">@(Model.Draft == null ? "Save assignment" : "Publish assignment")</button>

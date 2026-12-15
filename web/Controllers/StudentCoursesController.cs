@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.Data.Sqlite;
 using HomeworkPlatform.Web.Data;
 using HomeworkPlatform.Web.Models.Domain;
 using HomeworkPlatform.Web.Security;
@@ -54,8 +55,37 @@ public class StudentCoursesController(ApplicationDbContext database, AIServiceCl
     public record TutorSource(string SourceId, string Text, string SourceType, string? Title, string? Url);
     public record TutorContext(int CourseId, string EducationLevel, int GradeLevel);
     public record TutorAssignmentContext(int AssignmentId, string Title, string Description);
-    public record TutorRequest(string Question, TutorContext Context, List<TutorSource> Sources, TutorAssignmentContext? Assignment);
+    public record TutorHistoryMessage(string Role, string Content);
+    public record TutorRequest(string Question, TutorContext Context, List<TutorSource> Sources,
+        TutorAssignmentContext? Assignment, List<TutorHistoryMessage> ConversationHistory);
     public record TutorResponse(string Status, string Explanation, string NextStep, List<string>? Citations);
+    public record TutorPage(IReadOnlyList<AIMessage> History, TutorResponse? Reply);
+
+    private IQueryable<AIConversation> Conversations(int courseId, int? assignmentId) =>
+        database.AIConversations.Where(c => c.StudentId == UserId && c.CourseId == courseId &&
+            c.AssignmentId == assignmentId);
+
+    private IQueryable<AIMessage> RecentMessages(int conversationId) =>
+        database.AIMessages.AsNoTracking().Where(m => m.AIConversationId == conversationId)
+            .OrderByDescending(m => m.Turn).ThenByDescending(m => m.IsAssistant);
+
+    [HttpGet]
+    public async Task<IActionResult> TutorHistory([FromRoute] int id, int? assignmentId, CancellationToken ct)
+    {
+        var course = await Enrolled.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
+        if (course == null || (assignmentId.HasValue &&
+            !await database.Assignments.AnyAsync(a => a.Id == assignmentId && a.CourseId == id, ct)))
+            return NotFound();
+
+        var conversation = await Conversations(id, assignmentId).AsNoTracking().SingleOrDefaultAsync(ct);
+        var history = conversation == null ? [] : await RecentMessages(conversation.Id).Take(40).ToListAsync(ct);
+        history.Reverse();
+        ViewData["CourseId"] = id;
+        ViewData["CourseName"] = course.Name;
+        ViewData["AssignmentId"] = assignmentId;
+        ViewData["TutorTurn"] = conversation?.TurnCount ?? 0;
+        return View("Tutor", new TutorPage(history, null));
+    }
 
     private static string BuildRetrievalQuestion(string question, Assignment? assignment)
     {
@@ -72,7 +102,8 @@ public class StudentCoursesController(ApplicationDbContext database, AIServiceCl
         && string.IsNullOrEmpty(uri.UserInfo);
 
     [HttpPost]
-    public async Task<IActionResult> SearchSources([FromRoute] int id, string? question, CancellationToken ct, bool tutor = false, int? assignmentId = null)
+    public async Task<IActionResult> SearchSources([FromRoute] int id, string? question, CancellationToken ct,
+        bool tutor = false, int? assignmentId = null, int? tutorTurn = null)
     {
         var course = await Enrolled.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
         if (course == null) return NotFound();
@@ -94,11 +125,17 @@ public class StudentCoursesController(ApplicationDbContext database, AIServiceCl
         }
         var readyCount = await database.CourseMaterials.CountAsync(m => m.CourseId == id && m.Status == MaterialStatus.Ready, ct);
         ViewData["ReadyMaterialCount"] = readyCount;
-        if (readyCount == 0 && (!tutor || (!course.AllowSharedMaterialSearch && !course.AllowWebSearch)))
+        if (readyCount == 0 && !tutor)
         {
             if (!await Enrolled.AnyAsync(c => c.Id == id, ct)) return NotFound();
             return View("SearchSources", new List<CourseSource>());
         }
+
+        var conversation = tutor ? await Conversations(id, assignmentId).SingleOrDefaultAsync(ct) : null;
+        if (tutor && tutorTurn.HasValue && tutorTurn != (conversation?.TurnCount ?? 0))
+            return AIUnavailable(id, "This conversation has newer messages. Reopen it before asking again.", 409);
+        var history = conversation == null ? [] : await RecentMessages(conversation.Id).Take(40).ToListAsync(ct);
+        history.Reverse();
 
         var retrievalQuestion = BuildRetrievalQuestion(question, assignment);
         var sources = new List<CourseSource>();
@@ -201,15 +238,52 @@ public class StudentCoursesController(ApplicationDbContext database, AIServiceCl
             assignment.Id,
             assignment.Title,
             assignment.Description.Length > 4000 ? assignment.Description[..4000] : assignment.Description);
+        var tutorHistory = history.TakeLast(6)
+            .Select(message => new TutorHistoryMessage(message.IsAssistant ? "assistant" : "user",
+                LimitHistoryContent(message.Content))).ToList();
         var reply = await ai.PostJsonAsync<TutorRequest, TutorResponse>("tutor/answer",
-            new(question, new(id, course.EducationLevel.ToString(), course.GradeLevel), tutorSources, tutorAssignment), ct);
+            new(question, new(id, course.EducationLevel.ToString(), course.GradeLevel), tutorSources, tutorAssignment,
+                tutorHistory), ct);
         if (!await Enrolled.AnyAsync(c => c.Id == id, ct)) return NotFound();
         if (!reply.Success || reply.Data == null || string.IsNullOrWhiteSpace(reply.Data.Explanation)
+            || reply.Data.Explanation.Length > 6000 || string.IsNullOrWhiteSpace(reply.Data.NextStep)
+            || reply.Data.NextStep.Length > 1000
             || reply.Data.Status is not ("answered" or "no_source" or "guidance_only")
             || reply.Data.Citations == null
             || reply.Data.Citations.Any(key => !tutorSources.Any(source => source.SourceId == key)))
             return AIUnavailable(id, "The AI Tutor could not prepare a reply. Please try again later.");
+
+        if (conversation == null)
+        {
+            conversation = new AIConversation { CourseId = id, AssignmentId = assignmentId, StudentId = UserId };
+            database.AIConversations.Add(conversation);
+        }
+        var turn = ++conversation.TurnCount;
+        conversation.Messages.Add(new AIMessage { Turn = turn, Content = question });
+        conversation.Messages.Add(new AIMessage
+        {
+            Turn = turn,
+            IsAssistant = true,
+            Content = reply.Data.Explanation,
+            NextStep = reply.Data.NextStep
+        });
+        try
+        {
+            await database.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException exception) when (exception is DbUpdateConcurrencyException ||
+            exception.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
+        {
+            return AIUnavailable(id, "This conversation has newer messages. Reopen it before asking again.", 409);
+        }
         ViewData["Sources"] = sources;
-        return View("Tutor", reply.Data);
+        ViewData["TutorTurn"] = turn;
+        return View("Tutor", new TutorPage(history, reply.Data));
+    }
+
+    private static string LimitHistoryContent(string content)
+    {
+        const int limit = 750;
+        return content.Length <= limit ? content : content[..(char.IsHighSurrogate(content[limit - 1]) ? limit - 1 : limit)];
     }
 }

@@ -1,6 +1,6 @@
 import json
 
-from tutor.service import TutorAssignmentContext, TutorRequest, TutorSource, answer
+from tutor.service import TutorAssignmentContext, TutorHistoryMessage, TutorRequest, TutorSource, answer
 from schemas.context import AgentContext
 
 
@@ -12,6 +12,45 @@ def test_no_sources_never_calls_model(monkeypatch):
     monkeypatch.setattr("tutor.service.requests.post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("model called")))
     result = answer(request("Bu dersin not politikası nedir?"))
     assert result.status == "no_source" and not result.citations
+
+
+def test_web_source_url_is_serialized_for_the_model(monkeypatch):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "done": True,
+                "done_reason": "stop",
+                "message": {
+                    "content": '{"explanation":"Read the example.","next_step":"Try it.","citations":["s1"]}'
+                },
+            }
+
+    def post(*args, **kwargs):
+        payload = json.loads(kwargs["json"]["messages"][1]["content"])
+        assert payload["sources"][0]["url"] == "https://docs.python.org/3/library/csv.html"
+        assert payload["conversation_history"] == [
+            {"role": "user", "content": "How are CSV rows represented?"},
+            {"role": "assistant", "content": "A parser can read them as dictionaries."},
+        ]
+        return Response()
+
+    monkeypatch.setattr("tutor.service.requests.post", post)
+    source = TutorSource(
+        source_id="s1",
+        text="DictReader maps CSV rows to dictionaries.",
+        source_type="web",
+        title="Python CSV documentation",
+        url="https://docs.python.org/3/library/csv.html",
+    )
+    data = request("What does DictReader do?", [source])
+    data.conversation_history = [
+        TutorHistoryMessage(role="user", content="How are CSV rows represented?"),
+        TutorHistoryMessage(role="assistant", content="A parser can read them as dictionaries."),
+    ]
+    assert answer(data).citations == ["s1"]
 
 
 def test_explicit_full_assignment_never_calls_model(monkeypatch):
@@ -118,35 +157,3 @@ def test_assignment_help_falls_back_to_safe_grounded_guidance_for_invalid_model_
     assert result.citations == ["s1"]
     assert "Öğrenci notlarını işleme" in result.explanation
     assert "Tam çözümü" in result.explanation
-
-
-def test_web_source_url_is_sent_to_the_model_as_text(monkeypatch):
-    captured = {}
-
-    class Response:
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return {
-                "done": True,
-                "done_reason": "stop",
-                "message": {
-                    "content": '{"explanation":"Açıklama","next_step":"Dene","citations":["s1"]}'
-                },
-            }
-
-    def post(*args, **kwargs):
-        captured.update(kwargs["json"])
-        return Response()
-
-    monkeypatch.setattr("tutor.service.requests.post", post)
-    data = request(
-        "Bu kavram ne anlama gelir?",
-        [TutorSource(source_id="s1", text="Kısa web parçası", source_type="web", title="Kaynak", url="https://example.com/kaynak")],
-    )
-
-    assert answer(data).citations == ["s1"]
-    sources = json.loads(captured["messages"][1]["content"])["sources"]
-    assert sources[0]["url"] == "https://example.com/kaynak"
-    assert sources[0]["source_type"] == "web"

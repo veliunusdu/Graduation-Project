@@ -1,15 +1,20 @@
-# Graduation Project
+# EduPilot
 
-AI-assisted homework management and learning platform. The first two roadmap weeks are implemented: ASP.NET Core MVC, Identity Teacher/Student accounts, resource ownership, and an independent Python health/configuration service.
+EduPilot is an AI-assisted homework and learning platform. Teachers manage courses,
+enroll students, publish assignments, and provide grades and feedback. Students
+submit work and can ask the AI Tutor for guidance based on course materials.
 
-Main working folder: `C:\Codes\Projects\Graduation Project`.
+The ASP.NET Core MVC application stores accounts, courses, assignments, and
+submissions in SQLite. A separate FastAPI service processes documents, stores
+embeddings in a SQLite index, and calls local Ollama models. Development defaults
+are `web/App_Data/homework.db` and `ai-service/data/vector_store.db`.
 
 ## Web quickstart
 
-Requires .NET SDK 8.0.425 or a compatible later 8.0.4xx patch selected by global.json.
+Requires .NET SDK 8.0.425 or a compatible newer SDK selected by [global.json](global.json).
+Run these commands in PowerShell from the repository root.
 
 ```powershell
-Set-Location 'C:\Codes\Projects\Graduation Project'
 dotnet restore HomeworkPlatform.sln
 dotnet build HomeworkPlatform.sln --no-restore
 $env:ASPNETCORE_ENVIRONMENT = 'Development'
@@ -17,11 +22,23 @@ $env:DOTNET_ENVIRONMENT = 'Development'
 dotnet run --project web/HomeworkPlatform.Web.csproj --no-build --no-launch-profile --urls http://localhost:5080
 ```
 
-Open http://localhost:5080. Sign in with the prepared Student or Teacher accounts listed in [the setup guide](KURULUM_VE_DEGISIKLIKLER.md). Profiles, initial teacher courses and student enrollments are created on the first Development startup. Teachers can also create additional courses and select students. See [authentication setup](Docs/AUTHENTICATION_SETUP.md). Then follow [ownership setup](Docs/OWNERSHIP_SETUP.md) to create courses/assignments, enroll Students and test separate submissions. Migrations apply on startup. Bundled example accounts are enabled only in Development; their passwords are hashed by Identity.
+Open [EduPilot](http://localhost:5080) and sign in with the demo accounts in
+the [setup guide](KURULUM_VE_DEGISIKLIKLER.md). Database migrations apply at
+startup. On the first Development startup, the application creates the demo
+accounts, courses, and enrollments. Course, assignment, and manual grading
+workflows can run with just the web application.
 
-## Python quickstart
+## Start the AI service
 
-Python 3.14.3 was verified for this milestone. From the repository root:
+Start Ollama and install the models used for embeddings and Tutor responses.
+
+```powershell
+ollama pull bge-m3
+ollama pull qwen3:1.7b
+```
+
+In a separate PowerShell terminal at the repository root, create the Python
+environment and start FastAPI.
 
 ```powershell
 python -m venv ai-service/.venv
@@ -29,7 +46,53 @@ python -m venv ai-service/.venv
 & '.\ai-service\.venv\Scripts\python.exe' -m uvicorn api.main:app --app-dir '.\ai-service' --host 127.0.0.1 --port 8000
 ```
 
-GET http://127.0.0.1:8000/health returns `{"status":"ok"}`. See [Python setup](Docs/PYTHON_SERVICE_SETUP.md) for environment settings and test dependencies. Ollama is not required for the health endpoint.
+The [health endpoint](http://127.0.0.1:8000/health) checks that FastAPI is running.
+Use `ollama list` to check that the models are available. The web application
+uses `http://127.0.0.1:8000/` by default. If you choose another port, set
+`AIService__BaseUrl` in the web terminal to the matching URL before starting the web application.
+See the [Python setup guide](Docs/PYTHON_SERVICE_SETUP.md) for additional configuration.
+
+### Optional Tavily web search
+
+Copy [`ai-service/.env.example`](ai-service/.env.example) to `ai-service/.env`
+if you do not already have a local file. Set these values with your own Tavily
+API key and restart FastAPI.
+
+```dotenv
+WEB_SEARCH_PROVIDER=tavily
+WEB_SEARCH_API_KEY=<your Tavily API key>
+```
+
+Keep the key in the Git-ignored `.env` file. The Tavily fallback sends the
+search query to Tavily and uses Tavily credits. Leave the provider set to
+`disabled` and keep the course's web search permission off for a local-only setup.
+
+## Try course search and AI Tutor
+
+1. Sign in as a teacher and open **Introduction to Programming → Course materials**.
+   Upload [Programming_Loops_Functions.txt](Docs/SampleCourseMaterials/Programming_Loops_Functions.txt),
+   select **Upload and process**, and wait for **Ready**.
+2. Sign in as an enrolled student in a separate browser window. In the course's
+   **Need help?** section, ask `How do I use a for loop to calculate the average of a list of scores?`.
+   **Search sources** shows matching excerpts from that course. **Ask AI Tutor**
+   generates guidance from eligible sources.
+3. To try the fallbacks, edit the target course as its teacher. Both permissions
+   are off by default. Enable the relevant permission and ask about a topic
+   without a matching result in the earlier source tiers.
+
+AI Tutor checks the following tiers in order. It stops searching once a tier
+returns eligible sources.
+
+| Source label | When Tutor uses it |
+| --- | --- |
+| **COURSE SOURCE** | A matching excerpt exists in a Ready material from the student's course. |
+| **SHARED COURSE SOURCE** | Shared-material search is enabled in the target course, and a matching Ready material from another active course at the same education level and grade/year is explicitly shared. The student can see the excerpt without gaining download access. |
+| **WEB SOURCE** | Web search is enabled in the target course, Tavily is configured, and the earlier tiers have no eligible results. The source card shows the title, link, and retrieval date. |
+
+On the teacher side, **Draft from course materials** prepares an editable
+assignment draft. **Test with AI Agent** checks a saved assignment's wording
+against course materials. Teachers review student submissions and enter grades
+and feedback manually.
 
 ## Verify
 
@@ -42,7 +105,10 @@ try { & '.\.venv\Scripts\python.exe' -m pytest -q }
 finally { Pop-Location }
 ```
 
-[Week 1/2 completion report](Docs/WEEKS_1_2_COMPLETION.md) maps every teammate's tasks to test/live/clean-clone evidence. [Scope](Docs/PROJECT_SCOPE.md) and [collaboration conventions](CONTRIBUTING.md) describe the larger project. AI agents, RAG, files, rubrics and grading are later roadmap milestones.
+[Project scope](Docs/PROJECT_SCOPE.md) and [collaboration conventions](CONTRIBUTING.md)
+describe the roadmap and team workflow. See the [Week 1–2 completion report](Docs/WEEKS_1_2_COMPLETION.md)
+and [manual agent verification](Docs/TestEvidence/Agents/2026-11-23/manual-e2e.md)
+for development and test evidence.
 
 
 ## Ayşe - Week 3
