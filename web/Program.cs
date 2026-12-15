@@ -34,6 +34,7 @@ builder.Services.ConfigureApplicationCookie(options =>
 builder.Services.AddScoped<TeacherProvisioner>();
 builder.Services.AddScoped<InitialDataSeeder>();
 builder.Services.AddScoped<HomeworkPlatform.Web.Services.StudentPanelReader>();
+builder.Services.AddScoped<HomeworkPlatform.Web.Services.TutorConversationService>();
 builder.Services.AddOptions<AIServiceOptions>().BindConfiguration(AIServiceOptions.SectionName)
     .ValidateDataAnnotations().Validate(o => o.HasValidBaseUrl(), "AIService:BaseUrl must be an HTTP(S) URL without credentials, query or fragment.").ValidateOnStart();
 builder.Services.AddHttpClient<AIServiceClient>((services, client) =>

@@ -404,6 +404,94 @@ namespace HomeworkPlatform.Web.Data.Migrations
                     b.ToTable("Submissions");
                 });
 
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.TutorTurn", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("AssignmentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CitationsJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(12000)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("[]");
+
+                    b.Property<int>("CourseId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Explanation")
+                        .IsRequired()
+                        .HasMaxLength(6000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NextStep")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Question")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StudentId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SubmissionId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssignmentId");
+
+                    b.HasIndex("CourseId");
+
+                    b.HasIndex("StudentId", "CourseId", "Sequence")
+                        .IsUnique()
+                        .HasDatabaseName("IX_TutorTurns_CourseScope_Sequence")
+                        .HasFilter("\"AssignmentId\" IS NULL");
+
+                    b.HasIndex("StudentId", "CourseId", "SubmissionId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_TutorTurns_CourseScope_SubmissionId")
+                        .HasFilter("\"AssignmentId\" IS NULL");
+
+                    b.HasIndex("StudentId", "CourseId", "AssignmentId", "Sequence")
+                        .IsUnique()
+                        .HasDatabaseName("IX_TutorTurns_AssignmentScope_Sequence")
+                        .HasFilter("\"AssignmentId\" IS NOT NULL");
+
+                    b.HasIndex("StudentId", "CourseId", "AssignmentId", "SubmissionId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_TutorTurns_AssignmentScope_SubmissionId")
+                        .HasFilter("\"AssignmentId\" IS NOT NULL");
+
+                    b.ToTable("TutorTurns", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_TutorTurns_Sequence", "Sequence >= 1");
+
+                            t.HasCheckConstraint("CK_TutorTurns_Status", "Status IN ('answered', 'no_source', 'guidance_only')");
+                        });
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
                 {
                     b.Property<string>("Id")
@@ -617,6 +705,30 @@ namespace HomeworkPlatform.Web.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Assignment");
+                });
+
+            modelBuilder.Entity("HomeworkPlatform.Web.Models.Domain.TutorTurn", b =>
+                {
+                    b.HasOne("HomeworkPlatform.Web.Models.Domain.Assignment", "Assignment")
+                        .WithMany()
+                        .HasForeignKey("AssignmentId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("HomeworkPlatform.Web.Models.Domain.Course", "Course")
+                        .WithMany()
+                        .HasForeignKey("CourseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("HomeworkPlatform.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Assignment");
+
+                    b.Navigation("Course");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>

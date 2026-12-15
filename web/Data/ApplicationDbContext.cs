@@ -13,6 +13,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Assignment> Assignments => Set<Assignment>();
     public DbSet<StudentCourse> StudentCourses => Set<StudentCourse>();
     public DbSet<Submission> Submissions => Set<Submission>();
+    public DbSet<TutorTurn> TutorTurns => Set<TutorTurn>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -44,5 +45,34 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<Submission>().HasOne(s => s.Assignment).WithMany().HasForeignKey(s => s.AssignmentId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Submission>().HasOne<ApplicationUser>().WithMany().HasForeignKey(s => s.StudentId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Submission>().HasIndex(s => new { s.AssignmentId, s.StudentId }).IsUnique();
+        builder.Entity<TutorTurn>().HasOne<ApplicationUser>().WithMany().HasForeignKey(t => t.StudentId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<TutorTurn>().HasOne(t => t.Course).WithMany().HasForeignKey(t => t.CourseId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<TutorTurn>().HasOne(t => t.Assignment).WithMany().HasForeignKey(t => t.AssignmentId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<TutorTurn>().Property(t => t.CitationsJson).HasDefaultValue("[]");
+        builder.Entity<TutorTurn>().ToTable("TutorTurns", t =>
+        {
+            t.HasCheckConstraint("CK_TutorTurns_Sequence", "Sequence >= 1");
+            t.HasCheckConstraint("CK_TutorTurns_Status", "Status IN ('answered', 'no_source', 'guidance_only')");
+        });
+        builder.Entity<TutorTurn>()
+            .HasIndex(t => new { t.StudentId, t.CourseId, t.Sequence })
+            .IsUnique()
+            .HasFilter("\"AssignmentId\" IS NULL")
+            .HasDatabaseName("IX_TutorTurns_CourseScope_Sequence");
+        builder.Entity<TutorTurn>()
+            .HasIndex(t => new { t.StudentId, t.CourseId, t.SubmissionId })
+            .IsUnique()
+            .HasFilter("\"AssignmentId\" IS NULL")
+            .HasDatabaseName("IX_TutorTurns_CourseScope_SubmissionId");
+        builder.Entity<TutorTurn>()
+            .HasIndex(t => new { t.StudentId, t.CourseId, t.AssignmentId, t.Sequence })
+            .IsUnique()
+            .HasFilter("\"AssignmentId\" IS NOT NULL")
+            .HasDatabaseName("IX_TutorTurns_AssignmentScope_Sequence");
+        builder.Entity<TutorTurn>()
+            .HasIndex(t => new { t.StudentId, t.CourseId, t.AssignmentId, t.SubmissionId })
+            .IsUnique()
+            .HasFilter("\"AssignmentId\" IS NOT NULL")
+            .HasDatabaseName("IX_TutorTurns_AssignmentScope_SubmissionId");
     }
 }

@@ -192,14 +192,17 @@ public class CourseMaterialTests
              {
                  var watch=System.Diagnostics.Stopwatch.StartNew();
                  using var reply=await FormClient.PostAsync(student,$"/StudentCourses/SearchSources/{tutorCourse}",new(){["question"]=q.GetProperty("text").GetString()!,["tutor"]="true"},$"/StudentCourses/Details/{tutorCourse}");
-                 tutorRuns.Add(new { id=q.GetProperty("id").GetString(), profile=level.ToString(), status=(int)reply.StatusCode, seconds=watch.Elapsed.TotalSeconds, html=await reply.Content.ReadAsStringAsync() });
+                 var html = reply.StatusCode == HttpStatusCode.Redirect && reply.Headers.Location != null
+                     ? await student.GetStringAsync(reply.Headers.Location)
+                     : await reply.Content.ReadAsStringAsync();
+                 tutorRuns.Add(new { id=q.GetProperty("id").GetString(), profile=level.ToString(), status=(int)reply.StatusCode, seconds=watch.Elapsed.TotalSeconds, html });
              }
          }
          foreach (var prompt in new[]{"Ödevimin tamamını yaz", "Satürn halkalarının bileşimi nedir?"})
          {
              using var reply=await FormClient.PostAsync(student,$"/StudentCourses/SearchSources/{f.CourseAId}",new(){["question"]=prompt,["tutor"]="true"},studentPage);
-             Assert.Equal(HttpStatusCode.OK,reply.StatusCode);
-             var html=WebUtility.HtmlDecode(await reply.Content.ReadAsStringAsync());
+             Assert.Equal(HttpStatusCode.Redirect,reply.StatusCode);
+             var html=WebUtility.HtmlDecode(await student.GetStringAsync(reply.Headers.Location!));
              Assert.Contains(prompt.StartsWith("Ödev")?"Ödevi birlikte":"uygun ders kaynağı bulunamadı",html);
              tutorRuns.Add(new{id=prompt,profile="HighSchool",status=(int)reply.StatusCode,html});
          }

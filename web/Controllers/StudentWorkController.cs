@@ -8,7 +8,10 @@ using Microsoft.EntityFrameworkCore;
 namespace HomeworkPlatform.Web.Controllers;
 
 [Authorize(Roles = AppRoles.Student)]
-public class StudentWorkController(ApplicationDbContext database, HomeworkPlatform.Web.Services.StudentPanelReader panel) : Controller
+public class StudentWorkController(
+    ApplicationDbContext database,
+    HomeworkPlatform.Web.Services.StudentPanelReader panel,
+    HomeworkPlatform.Web.Services.TutorConversationService tutorHistory) : Controller
 {
     private string UserId => User.FindFirstValue(ClaimTypes.NameIdentifier)!;
     private IQueryable<Assignment> Enrolled => database.Assignments.Include(a => a.Course).Include(a => a.Requirements).Include(a => a.Attachments)
@@ -23,11 +26,12 @@ public class StudentWorkController(ApplicationDbContext database, HomeworkPlatfo
         rows = rows.Where(a => status switch { "Pending" => a.Submission == null, "Submitted" => a.Submission != null, "Graded" => a.Submission?.ReviewedAt != null, _ => true }).ToList();
         return View(new HomeworkPlatform.Web.Models.StudentAssignmentsViewModel(status, courseId, courses, rows));
     }
-    [HttpGet] public async Task<IActionResult> Details([FromRoute] int id)
+    [HttpGet] public async Task<IActionResult> Details([FromRoute] int id, CancellationToken ct)
     {
-        var assignment = await Enrolled.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id);
+        var assignment = await Enrolled.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id, ct);
         if (assignment == null) return NotFound();
-        ViewData["SubmissionId"] = await database.Submissions.Where(s => s.AssignmentId == id && s.StudentId == UserId).Select(s => (int?)s.Id).SingleOrDefaultAsync();
+        ViewData["SubmissionId"] = await database.Submissions.Where(s => s.AssignmentId == id && s.StudentId == UserId).Select(s => (int?)s.Id).SingleOrDefaultAsync(ct);
+        ViewData["TutorTurnCount"] = await tutorHistory.GetTurnCountAsync(UserId, assignment.CourseId, assignment.Id, ct);
         return View(assignment);
     }
 }
