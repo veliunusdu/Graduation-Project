@@ -1,0 +1,175 @@
+@using System.Globalization
+@model HomeworkPlatform.Web.Models.StudentAnalyticsViewModel
+@{
+    ViewData["Title"] = $"{Model.Student.Name} – analytics";
+    string Number(double? value) => value?.ToString("0.#", CultureInfo.InvariantCulture) ?? "—";
+    string Date(DateTime? value) => value?.ToString("dd MMM yyyy", CultureInfo.InvariantCulture) ?? "—";
+}
+
+<div class="ep-teacher-heading"><div>
+    <h1>@Model.Student.Name</h1>
+    <p>@(Model.Student.Name == Model.Student.Email ? "" : Model.Student.Email + " · ")@(Model.CourseName ?? "All my courses")</p>
+</div></div>
+
+@if (Model.Student.NeedsAttention)
+{
+    <div class="ep-card ep-an-card ep-an-attention">
+        <span class="ep-status ep-status-late">Needs attention</span>
+        <ul>@foreach (var reason in Model.Student.AttentionReasons){<li>@reason</li>}</ul>
+    </div>
+}
+
+<div class="ep-summary-grid ep-an-summary">
+    <div class="ep-summary"><strong>@Number(Model.Student.Average)</strong><span>Average grade</span><small>Class average @Number(Model.ClassAverage)</small></div>
+    <div class="ep-summary"><strong>@Model.Student.Submitted / @Model.Student.Assigned</strong><span>Submitted</span><small>@Model.Student.OverdueMissing overdue and missing</small></div>
+    <div class="ep-summary"><strong>@Model.Student.Late</strong><span>Late submissions</span></div>
+    <div class="ep-summary"><strong>@(Model.Student.LatestGrade?.ToString() ?? "—")</strong><span>Latest grade</span><partial name="_GradeTrend" model="Model.Student" /></div>
+</div>
+
+<section class="ep-card ep-an-card" id="summary">
+    <h2>Teacher summary</h2>
+    <p class="ep-an-note">Only you can see this. The AI writes a draft from the numbers on this page, without the student’s name; check it before you use it.</p>
+    @if (Model.Summary.Error is { } error)
+    {
+        <div class="alert alert-warning" role="alert">@error</div>
+    }
+    @if (Model.Summary.IsDraft)
+    {
+        <div class="alert alert-info" role="status">This is a new AI draft and is not saved yet.@(Model.Summary.SavedAt.HasValue ? " Your saved summary stays until you save this one." : "")</div>
+    }
+    <form asp-action="SaveStudentSummary" asp-route-id="@Model.Student.StudentId" asp-route-courseId="@Model.CourseId" method="post" class="ep-summary-form">
+        <label for="summary-text" class="visually-hidden">Summary</label>
+        <textarea id="summary-text" name="text" rows="6" maxlength="@HomeworkPlatform.Web.Models.Domain.StudentSummary.MaxLength" class="form-control" placeholder="Write a short summary, or let the AI draft one.">@Model.Summary.Text</textarea>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <button type="submit" class="btn btn-primary">Save summary</button>
+            <button type="submit" class="btn btn-ai" formaction="@Url.Action("StudentAnalytics", new { id = Model.Student.StudentId, courseId = Model.CourseId })#summary" data-summary-draft>Write AI draft</button>
+            <span class="small ep-muted" data-summary-status role="status">@(Model.Summary.SavedAt.HasValue && !Model.Summary.IsDraft ? $"Saved {Model.Summary.SavedAt.Value.ToString("dd MMM yyyy, HH:mm", CultureInfo.InvariantCulture)} UTC" : "")</span>
+        </div>
+    </form>
+</section>
+
+@if (Model.Criteria.Count > 0)
+{
+    <section class="ep-card ep-an-card">
+        <h2>Rubric results</h2>
+        <p class="ep-an-note">Share of the available points for each criterion, weakest first. Criteria with the same name are combined across assignments.</p>
+        <ul class="ep-an-bars">
+            @foreach (var item in Model.Criteria)
+            {
+                <li>
+                    <div class="ep-an-bar-label">@item.Criterion<small>Class average @Number(item.ClassPercent)%, in @item.Assignments @(item.Assignments == 1 ? "assignment" : "assignments")</small></div>
+                    <div class="ep-an-track"><span style="width:@Number(item.Percent)%"></span></div>
+                    <b>@Number(item.Percent)%</b>
+                </li>
+            }
+        </ul>
+    </section>
+}
+
+<section class="ep-card ep-an-card">
+    <h2>Grades over time</h2>
+    <partial name="_GradeChart" model="Model.Assignments" />
+</section>
+
+<section class="ep-card ep-an-table">
+    <div class="ep-an-table-heading"><h2>Assignments</h2></div>
+    @if (Model.Assignments.Count == 0)
+    {
+        <p class="ep-muted ep-an-empty">No assignments yet.</p>
+    }
+    else
+    {
+        <div class="ep-table-wrap">
+            <table class="ep-teacher-table">
+                <thead><tr><th scope="col">No.</th><th scope="col">Assignment</th><th scope="col">Due</th><th scope="col">Submitted (UTC)</th><th scope="col">Status</th><th scope="col">Grade</th><th scope="col">Class average</th></tr></thead>
+                <tbody>
+                    @for (var i = 0; i < Model.Assignments.Count; i++)
+                    {
+                        var item = Model.Assignments[i];
+                        var (label, style) = item.State switch
+                        {
+                            StudentAssignmentState.Graded => ("Graded", "ep-status-graded"),
+                            StudentAssignmentState.AwaitingReview => ("Awaiting review", ""),
+                            StudentAssignmentState.Overdue => ("Overdue", "ep-status-late"),
+                            _ => ("Not submitted", "ep-an-neutral")
+                        };
+                        <tr>
+                            <td>@(i + 1)</td>
+                            <td>
+                                @if (item.SubmissionId.HasValue)
+                                {
+                                    <a asp-controller="Assignments" asp-action="Submission" asp-route-id="@item.SubmissionId">@item.Title</a>
+                                }
+                                else
+                                {
+                                    <a asp-controller="Assignments" asp-action="Details" asp-route-id="@item.AssignmentId">@item.Title</a>
+                                }
+                                @if (!Model.CourseId.HasValue){<small>@item.CourseName</small>}
+                            </td>
+                            <td>@Date(item.DueDate)</td>
+                            <td>@Date(item.SubmittedAt)@if (item.Late){<small>Late</small>}</td>
+                            <td><span class="ep-status @style">@label</span></td>
+                            <td>
+                                @(item.Grade?.ToString() ?? "—")
+                                @if (item.EarlierGrades.Count > 0)
+                                {
+                                    var change = item.Grade - item.EarlierGrades[0];
+                                    <small>Earlier: @string.Join(", ", item.EarlierGrades)@(change > 0 ? $" (▲ {change})" : change < 0 ? $" (▼ {-change})" : "")</small>
+                                }
+                            </td>
+                            <td>@Number(item.ClassAverage)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+<div class="ep-an-columns ep-an-columns-even">
+    <section class="ep-card ep-an-card">
+        <h2>Strengths and weaknesses</h2>
+        @if (Model.Analyzed == 0)
+        {
+            <p class="ep-muted mb-0">No AI analysis of this student’s submissions yet.</p>
+        }
+        else
+        {
+            <p class="ep-an-note">Based on AI analysis of @Model.Analyzed @(Model.Analyzed == 1 ? "submission" : "submissions"). Treat it as a hint, not a grade.</p>
+            <h3>Strengths</h3>
+            @if (Model.Strengths.Any())
+            {
+                <ul>@foreach (var area in Model.Strengths){<li>@area.Name <small>no issues found</small></li>}</ul>
+            }
+            else
+            {
+                <p class="ep-muted">@(Model.FullyAnalyzed < Model.Analyzed ? "Not shown, because some analyses are only partial." : "No area is free of issues yet.")</p>
+            }
+            <h3>Weaknesses</h3>
+            @if (Model.Weaknesses.Any())
+            {
+                <ul>@foreach (var area in Model.Weaknesses){<li>@area.Name <small>issues in @area.WithIssues of @Model.Analyzed</small></li>}</ul>
+            }
+            else
+            {
+                <p class="ep-muted mb-0">No issues found in these areas.</p>
+            }
+        }
+    </section>
+    <section class="ep-card ep-an-card">
+        <h2>Recurring issues</h2>
+        <p class="ep-an-note">Issue types the AI found in more than one assignment.</p>
+        @if (Model.RecurringIssues.Count == 0)
+        {
+            <p class="ep-muted mb-0">No recurring issues.</p>
+        }
+        else
+        {
+            <ul>@foreach (var issue in Model.RecurringIssues){<li>@issue.Category.Replace('_', ' ') <small>@string.Join(", ", issue.Assignments)</small></li>}</ul>
+        }
+    </section>
+</div>
+
+@section Scripts {
+    <script src="~/js/edupilot-summary.js" asp-append-version="true"></script>
+}

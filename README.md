@@ -24,8 +24,9 @@ dotnet run --project web/HomeworkPlatform.Web.csproj --no-build --no-launch-prof
 
 Open [EduPilot](http://localhost:5080) and sign in with the demo accounts in
 the [setup guide](KURULUM_VE_DEGISIKLIKLER.md). Database migrations apply at
-startup. On the first Development startup, the application creates the demo
-accounts, courses, and enrollments. Course, assignment, and manual grading
+startup. On the first Development startup, the application copies the shared
+database and course files from [shared-db](shared-db/README.md); an existing
+local database is never replaced. Course, assignment, and manual grading
 workflows can run with just the web application.
 
 ## Start the AI service

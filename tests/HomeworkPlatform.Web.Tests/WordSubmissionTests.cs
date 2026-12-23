@@ -65,7 +65,7 @@ public class WordSubmissionTests
         await FormClient.PostAsync(teacher,$"/Assignments/Review/{submission.Id}",new(){["Feedback"]="Reviewed Word file",["Grade"]="90"},$"/Assignments/Submission/{submission.Id}");
         var replacement=name.EndsWith("doc",StringComparison.OrdinalIgnoreCase)?Docx():Doc();var replacementName=name.EndsWith("doc",StringComparison.OrdinalIgnoreCase)?"updated.docx":"updated.doc";
         Assert.Equal(HttpStatusCode.Redirect,(await Upload(student,$"/Submissions/Edit/{submission.Id}",replacementName,replacement)).StatusCode);
-        var updated=await f.ReadAsync(db=>db.Submissions.SingleAsync(s=>s.Id==submission.Id));Assert.Equal(replacementName,updated.OriginalFileName);Assert.Null(updated.ReviewedAt);Assert.Null(updated.TeacherGrade);Assert.Null(updated.TeacherFeedback);Assert.Equal(1,FileCount(f));Assert.False(File.Exists(Path.Combine(f.App.DirectoryPath,"SubmissionFiles",submission.StoredFileName!)));Assert.Equal(replacement,await teacher.GetByteArrayAsync(download));
+        var updated=await f.ReadAsync(db=>db.Submissions.SingleAsync(s=>s.Id==submission.Id));Assert.Equal(replacementName,updated.OriginalFileName);Assert.Null(updated.ReviewedAt);Assert.Null(updated.TeacherGrade);Assert.Null(updated.TeacherFeedback);Assert.Equal(2,FileCount(f));Assert.True(File.Exists(Path.Combine(f.App.DirectoryPath,"SubmissionFiles",submission.StoredFileName!)));Assert.Equal(replacement,await teacher.GetByteArrayAsync(download));
     }
     [Theory]
     [InlineData("text-as-doc")]

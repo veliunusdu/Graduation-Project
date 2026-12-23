@@ -1,7 +1,14 @@
+@using System.Globalization
 @model HomeworkPlatform.Web.Models.TeacherAnalyticsViewModel
-@{ ViewData["Title"] = "Teacher analytics"; }
+@{
+    ViewData["Title"] = "Teacher analytics";
+    string Number(double? value) => value?.ToString("0.#", CultureInfo.InvariantCulture) ?? "—";
+    string Percent(double value) => value.ToString("0.##", CultureInfo.InvariantCulture) + "%";
+    var ungraded = Model.Students.Count(student => student.Average == null);
+    var mostInBand = Math.Max(1, Model.GradeBands.Max(band => band.Students));
+}
 
-<div class="ep-teacher-heading"><h1>Teacher analytics</h1></div>
+<div class="ep-teacher-heading"><div><h1>Teacher analytics</h1><p>See how the class is doing, then open a student for details.</p></div>@if (Model.Students.Count > 0){<a asp-action="ExportAnalytics" asp-route-courseId="@Model.CourseId" class="btn btn-light">Download Excel</a>}</div>
 <form asp-action="Analytics" method="get" class="ep-form-card mb-4">
     <div class="d-flex flex-wrap gap-3 align-items-end">
         <div>
@@ -18,25 +25,144 @@
     </div>
 </form>
 
-<div class="ep-summary-grid">
-    <div class="ep-summary"><strong>@Model.Submissions</strong><span>Submissions</span></div>
-    <div class="ep-summary"><strong>@Model.Completed</strong><span>Completed analyses</span></div>
-    <div class="ep-summary"><strong>@Model.Partial</strong><span>Partial analyses</span></div>
+<div class="ep-summary-grid ep-an-summary">
+    <div class="ep-summary"><strong>@Number(Model.AverageGrade)</strong><span>Average grade</span><small>Graded submissions only</small></div>
+    <div class="ep-summary"><strong>@(Model.SubmissionRate.HasValue ? Percent(Math.Round(Model.SubmissionRate.Value)) : "—")</strong><span>Submission rate</span><small>@Model.Submitted of @Model.Assigned, including assignments not due yet</small></div>
+    <div class="ep-summary"><strong>@Model.AwaitingReview</strong><span>Awaiting review</span><small><a asp-action="Submissions">Open submissions</a></small></div>
+    <div class="ep-summary"><strong>@Model.NeedingAttention</strong><span>Students needing attention</span><small>Of @Model.Students.Count enrolled</small></div>
 </div>
-<p class="small ep-muted">Analysis counts and findings use the latest analysis for each submission’s current version.</p>
+
+<div class="ep-an-columns">
+    <section class="ep-card ep-an-card">
+        <h2>Class average by assignment</h2>
+        @if (Model.Assignments.Count == 0)
+        {
+            <p class="ep-muted mb-0">No assignments for the selected courses yet.</p>
+        }
+        else
+        {
+            <p class="ep-an-note">Average grade out of 100, in due date order.</p>
+            <ul class="ep-an-bars ep-an-scroll" tabindex="0" aria-label="Class average by assignment">
+                @foreach (var item in Model.Assignments)
+                {
+                    <li>
+                        <div class="ep-an-bar-label">
+                            <a asp-controller="Assignments" asp-action="Submissions" asp-route-id="@item.AssignmentId">@item.Title</a>
+                            <small>@(Model.CourseId.HasValue ? "" : item.CourseName + " · ")@item.Submitted of @item.Enrolled submitted, @item.Graded graded</small>
+                        </div>
+                        @if (item.Average.HasValue)
+                        {
+                            <div class="ep-an-track"><span style="width:@Percent(item.Average.Value)"></span></div>
+                            <b>@Number(item.Average)</b>
+                        }
+                        else
+                        {
+                            <span class="ep-an-none">No grades yet</span>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+    <section class="ep-card ep-an-card">
+        <h2>Grade distribution</h2>
+        <p class="ep-an-note">Number of students by average grade.@(ungraded > 0 ? $" {ungraded} without a grade yet." : "")</p>
+        <ul class="ep-an-bars ep-an-bands">
+            @foreach (var band in Model.GradeBands)
+            {
+                <li>
+                    <div class="ep-an-bar-label">@band.Label</div>
+                    <div class="ep-an-track"><span style="width:@Percent(100.0 * band.Students / mostInBand)"></span></div>
+                    <b>@band.Students</b>
+                </li>
+            }
+        </ul>
+    </section>
+</div>
+
+<section class="ep-card ep-an-table" id="students">
+    <div class="ep-an-table-heading">
+        <h2>Students</h2>
+        <p class="ep-an-note">Students needing attention come first: average below 50, at least 2 overdue assignments not submitted, or a latest grade at least 15 points below their earlier average. Missing work is not counted as 0, and assignments due before a student joined are left out.</p>
+    </div>
+    @if (Model.Students.Count == 0)
+    {
+        <p class="ep-muted ep-an-empty">No students are enrolled in the selected courses yet.</p>
+    }
+    else
+    {
+        <div class="ep-table-wrap">
+            <table class="ep-teacher-table">
+                <thead><tr><th scope="col">Student</th><th scope="col">Average</th><th scope="col">Submitted</th><th scope="col">Late</th><th scope="col">Latest grade</th><th scope="col">Status</th></tr></thead>
+                <tbody>
+                    @foreach (var student in Model.Students)
+                    {
+                        <tr>
+                            <td><a asp-action="StudentAnalytics" asp-route-id="@student.StudentId" asp-route-courseId="@Model.CourseId"><strong>@student.Name</strong></a><small>@student.Email</small></td>
+                            <td>@Number(student.Average)</td>
+                            <td>@student.Submitted / @student.Assigned@if (student.OverdueMissing > 0){<small>@student.OverdueMissing overdue</small>}</td>
+                            <td>@student.Late</td>
+                            <td>@(student.LatestGrade?.ToString() ?? "—")<partial name="_GradeTrend" model="student" /></td>
+                            <td>
+                                @if (student.NeedsAttention)
+                                {
+                                    <span class="ep-status ep-status-late">Needs attention</span>
+                                    @foreach (var reason in student.AttentionReasons){<small>@reason</small>}
+                                }
+                                else if (student.Graded == 0)
+                                {
+                                    <span class="ep-an-none">No grades yet</span>
+                                }
+                                else
+                                {
+                                    <span class="ep-status ep-status-graded">On track</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+<section class="ep-card ep-an-table">
+    <div class="ep-an-table-heading">
+        <h2>Common issues</h2>
+        <p class="ep-an-note">Completed analyses: @Model.Completed · Partial analyses: @Model.Partial · Submissions: @Model.Submissions. AI findings use the latest analysis for each submission’s current version and may contain mistakes.</p>
+    </div>
+    @if (Model.CommonIssues.Count == 0)
+    {
+        <p class="ep-muted ep-an-empty">No findings for the selected courses yet.</p>
+    }
+    else
+    {
+        <div class="ep-table-wrap">
+            <table class="ep-teacher-table">
+                <thead><tr><th scope="col">Category</th><th scope="col">Severity</th><th scope="col">Findings</th><th scope="col">Students</th></tr></thead>
+                <tbody>
+                    @foreach (var issue in Model.CommonIssues)
+                    {
+                        <tr><td>@issue.Category.Replace('_', ' ')</td><td>@issue.Severity</td><td>@issue.Count</td><td>@issue.Students</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
 
 @if (!Model.CourseId.HasValue && Model.Courses.Count > 0)
 {
-    <section class="ep-form-card mb-4">
-        <h2 class="h5">By course</h2>
-        <div class="table-responsive">
-            <table class="table">
-                <thead><tr><th scope="col">Course</th><th scope="col">Submissions</th><th scope="col">Completed</th><th scope="col">Partial</th></tr></thead>
+    <section class="ep-card ep-an-table">
+        <div class="ep-an-table-heading"><h2>By course</h2></div>
+        <div class="ep-table-wrap">
+            <table class="ep-teacher-table">
+                <thead><tr><th scope="col">Course</th><th scope="col">Submissions</th><th scope="col">Completed analyses</th><th scope="col">Partial analyses</th></tr></thead>
                 <tbody>
                     @foreach (var row in Model.Courses)
                     {
                         <tr>
-                            <th scope="row"><a asp-action="Analytics" asp-route-courseId="@row.CourseId">@row.CourseName</a></th>
+                            <td><a asp-action="Analytics" asp-route-courseId="@row.CourseId">@row.CourseName</a></td>
                             <td>@row.Submissions</td><td>@row.Completed</td><td>@row.Partial</td>
                         </tr>
                     }
@@ -45,25 +171,3 @@
         </div>
     </section>
 }
-
-<section class="ep-form-card">
-    <h2 class="h5">Common issues</h2>
-    @if (Model.CommonIssues.Count == 0)
-    {
-        <p class="ep-muted mb-0">No findings for the selected courses yet.</p>
-    }
-    else
-    {
-        <div class="table-responsive">
-            <table class="table">
-                <thead><tr><th scope="col">Category</th><th scope="col">Severity</th><th scope="col">Findings</th></tr></thead>
-                <tbody>
-                    @foreach (var issue in Model.CommonIssues)
-                    {
-                        <tr><th scope="row">@issue.Category.Replace('_', ' ')</th><td>@issue.Severity</td><td>@issue.Count</td></tr>
-                    }
-                </tbody>
-            </table>
-        </div>
-    }
-</section>

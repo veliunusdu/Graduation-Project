@@ -1,0 +1,134 @@
+@using System.Globalization
+@using HomeworkPlatform.Web.Models
+@model StudentProgressViewModel
+@{
+    ViewData["Title"] = "My progress";
+    string Number(double? value) => value?.ToString("0.#", CultureInfo.InvariantCulture) ?? "—";
+    string Detail(ProgressTopic topic) => (Model.CourseId.HasValue ? "" : topic.Course.Name + " · ")
+        + (!topic.IsCriterion ? "assignment" : topic.Assignments == 1 ? "rubric criterion in 1 assignment" : $"rubric criterion in {topic.Assignments} assignments");
+}
+<div class="ep-teacher-heading"><div><h1>My progress</h1><p>Your own grades and rubric points. Only you and your teachers can see them.</p></div>
+    @if (Model.CourseOptions.Count > 1)
+    {
+        <form method="get" class="ep-progress-filter">
+            <label for="progress-course">Course</label>
+            <select id="progress-course" name="courseId" class="form-select">
+                <option value="">All my courses</option>
+                @foreach (var course in Model.CourseOptions){<option value="@course.Id" selected="@(course.Id == Model.CourseId)">@course.Name</option>}
+            </select>
+            <button type="submit" class="btn btn-light">Show</button>
+        </form>
+    }
+</div>
+
+<div class="ep-summary-grid ep-an-summary">
+    <div class="ep-summary"><strong>@Number(Model.Average)</strong><span>Average grade</span><small>@Model.Graded graded</small></div>
+    <div class="ep-summary"><strong>@(Model.LatestGrade?.ToString() ?? "—")</strong><span>Latest grade</span>
+        @if (Model.Trend is double trend)
+        {
+            var change = Number(Math.Abs(trend));
+            <small>@(change == "0" ? "Same as your earlier average" : trend > 0 ? $"▲ {change} above your earlier average" : $"▼ {change} below your earlier average")</small>
+        }
+    </div>
+    <div class="ep-summary"><strong>@Model.Submitted / @Model.Assignments.Count</strong><span>Submitted</span></div>
+    <div class="ep-summary"><strong>@Model.Overdue</strong><span>Overdue</span></div>
+</div>
+
+@if (Model.Graded == 0)
+{
+    <div class="ep-card ep-empty mb-4"><h2>No grades yet</h2><p>Your strengths, areas to improve and study suggestions appear here after your teacher grades your work.</p></div>
+}
+else
+{
+    <section class="ep-card ep-an-card">
+        <h2>My grades over time</h2>
+        <partial name="~/Views/Teacher/_GradeChart.cshtml" model="Model.Assignments" view-data='new ViewDataDictionary(ViewData) { ["OwnGradesOnly"] = true }' />
+    </section>
+    <div class="ep-an-columns ep-an-columns-even">
+        <section class="ep-card ep-an-card">
+            <h2>Strengths</h2>
+            <p class="ep-an-note">Where you earned 80% of the points or more.</p>
+            @if (Model.Strengths.Any())
+            {
+                <partial name="_ProgressTopics" model="Model.Strengths.Select(topic => (topic, Detail(topic)))" />
+            }
+            else
+            {
+                <p class="ep-muted mb-0">Nothing here yet.</p>
+            }
+        </section>
+        <section class="ep-card ep-an-card">
+            <h2>Areas to improve</h2>
+            <p class="ep-an-note">Where you earned less than 70% of the points, lowest first.</p>
+            @if (Model.ToImprove.Any())
+            {
+                <partial name="_ProgressTopics" model="Model.ToImprove.Select(topic => (topic, Detail(topic)))" />
+            }
+            else
+            {
+                <p class="ep-muted mb-0">Nothing below 70%. Keep it up!</p>
+            }
+        </section>
+    </div>
+    @if (Model.Suggestions.Count > 0)
+    {
+        <section class="ep-card ep-an-card" id="suggestions">
+            <h2>What to study next</h2>
+            <p class="ep-an-note">Files from your course that share words with your areas to improve. They are matched by words, not by AI, so check that they fit.</p>
+            @foreach (var suggestion in Model.Suggestions)
+            {
+                <div class="ep-study">
+                    <h3>@suggestion.Topic.Name <small>@suggestion.Topic.Course.Name</small></h3>
+                    @if (suggestion.Materials.Count == 0)
+                    {
+                        <p class="ep-muted">No material in this course mentions this topic. Ask your teacher what to read.</p>
+                    }
+                    @foreach (var material in suggestion.Materials)
+                    {
+                        <div class="ep-study-item">
+                            <a asp-controller="CourseMaterials" asp-action="Download" asp-route-id="@material.MaterialId">@material.FileName</a>@if (material.Place != null){<span>, @material.Place</span>}
+                            <p>@material.Excerpt</p>
+                            <small>Matching words: @string.Join(", ", material.Words)</small>
+                        </div>
+                    }
+                </div>
+            }
+        </section>
+    }
+}
+
+<section class="ep-card ep-an-table">
+    <div class="ep-an-table-heading"><h2>Assignments</h2></div>
+    @if (Model.Assignments.Count == 0)
+    {
+        <p class="ep-muted ep-an-empty">No assignments yet.</p>
+    }
+    else
+    {
+        <div class="ep-table-wrap">
+            <table class="ep-teacher-table">
+                <thead><tr><th scope="col">No.</th><th scope="col">Assignment</th><th scope="col">Due</th><th scope="col">Status</th><th scope="col">Grade</th></tr></thead>
+                <tbody>
+                    @for (var i = 0; i < Model.Assignments.Count; i++)
+                    {
+                        var item = Model.Assignments[i];
+                        var (label, style) = item.State switch
+                        {
+                            StudentAssignmentState.Graded => ("Graded", "ep-status-graded"),
+                            StudentAssignmentState.AwaitingReview => ("Awaiting review", ""),
+                            StudentAssignmentState.Overdue => ("Overdue", "ep-status-late"),
+                            _ => ("Not submitted", "ep-an-neutral")
+                        };
+                        <tr>
+                            <td>@(i + 1)</td>
+                            <td><a href="@(item.SubmissionId.HasValue ? Url.Action("Details", "Submissions", new { id = item.SubmissionId }) : Url.Action("Details", "StudentWork", new { id = item.AssignmentId }))">@item.Title</a>@if (!Model.CourseId.HasValue){<small>@item.CourseName</small>}</td>
+                            <td>@(item.DueDate?.ToString("dd MMM yyyy", CultureInfo.InvariantCulture) ?? "—")</td>
+                            <td><span class="ep-status @style">@label</span></td>
+                            <td>@(item.Grade?.ToString() ?? "—")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

@@ -18,6 +18,7 @@ public static class ProvisioningProcess
         start.Environment["ASPNETCORE_ENVIRONMENT"] = environment;
         start.Environment["DOTNET_ENVIRONMENT"] = environment;
         start.Environment["ConnectionStrings__DefaultConnection"] = $"Data Source={databasePath}";
+        start.Environment["SharedData__Folder"] = "";
         start.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
         start.Environment["Logging__LogLevel__Default"] = "Warning";
         start.Environment["PROVISION_TEACHER_PASSWORD"] = password ?? "";

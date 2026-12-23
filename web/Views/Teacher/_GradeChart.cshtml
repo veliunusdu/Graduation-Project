@@ -1,0 +1,59 @@
+@using System.Globalization
+@model IReadOnlyList<HomeworkPlatform.Web.Models.StudentAnalyticsAssignment>
+@{
+    // Students see this chart without anything about their class.
+    var ownOnly = ViewData["OwnGradesOnly"] is true;
+    // Coordinates are always written with a dot, because the server culture may use a decimal comma.
+    string N(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+    const double left = 34, top = 12, plotHeight = 200;
+    var step = Math.Max(56, 760.0 / Math.Max(1, Model.Count));
+    var width = left + step * Model.Count + 8;
+    double X(int index) => left + step * (index + 0.5);
+    double Y(double grade) => top + plotHeight * (1 - grade / 100);
+    // Razor reserves the <text> tag, so SVG text is written here; it only ever holds numbers.
+    Microsoft.AspNetCore.Html.IHtmlContent Label(double x, double y, string anchor, int value) =>
+        Html.Raw($"<text x=\"{N(x)}\" y=\"{N(y)}\" text-anchor=\"{anchor}\">{value}</text>");
+    // A missing grade breaks the line instead of being drawn as 0.
+    string Path(Func<HomeworkPlatform.Web.Models.StudentAnalyticsAssignment, double?> value)
+    {
+        var path = new System.Text.StringBuilder();
+        var drawing = false;
+        for (var i = 0; i < Model.Count; i++)
+        {
+            if (value(Model[i]) is not double grade) { drawing = false; continue; }
+            path.Append(drawing ? 'L' : 'M').Append(N(X(i))).Append(' ').Append(N(Y(grade)));
+            drawing = true;
+        }
+        return path.ToString();
+    }
+}
+@if (Model.All(item => item.Grade == null))
+{
+    <p class="ep-muted mb-0">No grades yet.</p>
+}
+else
+{
+    <div class="ep-an-legend">@if (!ownOnly){<span class="ep-an-key-student">Student</span><span class="ep-an-key-class">Class average</span>}<small>Numbers match the assignment list below.</small></div>
+    <div class="ep-table-wrap" tabindex="0" role="group" aria-label="Grade chart, scrollable">
+        <svg class="ep-an-chart" viewBox="0 0 @N(width) 240" style="min-width:@N(Math.Max(560, width * 0.8))px;max-width:@N(width * 1.4)px" role="img" aria-label="@(ownOnly ? "Your grades" : "Student grades and class average") by assignment. The values are in the assignment list below.">
+            @foreach (var tick in new[] { 0, 25, 50, 75, 100 })
+            {
+                <line class="ep-an-grid" x1="@N(left)" x2="@N(width)" y1="@N(Y(tick))" y2="@N(Y(tick))" />
+                @Label(left - 8, Y(tick) + 4, "end", tick)
+            }
+            <path class="ep-an-line-class" d="@Path(item => item.ClassAverage)" />
+            <path class="ep-an-line-student" d="@Path(item => item.Grade)" />
+            @for (var i = 0; i < Model.Count; i++)
+            {
+                var item = Model[i];
+                <g>
+                    <rect x="@N(X(i) - step / 2)" y="@N(top)" width="@N(step)" height="@N(plotHeight)" class="ep-an-hit" />
+                    @if (item.ClassAverage is double average){<circle class="ep-an-dot-class" cx="@N(X(i))" cy="@N(Y(average))" r="4" />}
+                    @if (item.Grade is int grade){<circle class="ep-an-dot-student" cx="@N(X(i))" cy="@N(Y(grade))" r="5" />}
+                    @Label(X(i), 232, "middle", i + 1)
+                    <title>@item.Title: @(ownOnly ? "" : "student ")@(item.Grade?.ToString() ?? "no grade")@(ownOnly ? "" : $", class average {(item.ClassAverage.HasValue ? N(Math.Round(item.ClassAverage.Value, 1)) : "none")}")</title>
+                </g>
+            }
+        </svg>
+    </div>
+}

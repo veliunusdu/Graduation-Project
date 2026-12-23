@@ -18,7 +18,8 @@
         <p data-analysis-notice class="small ep-muted" role="status"></p>
     </div>
 </div>
-<form asp-action="Review" asp-route-id="@Model.Id" method="post" class="ep-form-card"><h2 class="mt-0">Grade and feedback</h2><div asp-validation-summary="All" class="text-danger"></div><div class="mb-3"><label for="Grade">Grade (0-100)</label><input id="Grade" name="Grade" type="number" min="0" max="100" required value="@(ViewData.ModelState.TryGetValue("Grade", out var gradeState) ? gradeState.AttemptedValue : Model.TeacherGrade?.ToString())" class="form-control" /></div><div class="mb-3"><label for="Feedback">Teacher feedback</label><textarea id="Feedback" name="Feedback" maxlength="10000" required class="form-control" rows="9">@(ViewData.ModelState.TryGetValue("Feedback", out var feedbackState) ? feedbackState.AttemptedValue : Model.TeacherFeedback)</textarea></div><button id="save-review" class="btn @(Model.ReviewedAt.HasValue && ViewData.ModelState.IsValid ? "ep-button-saved" : "btn-primary")" type="submit" data-saved="@(Model.ReviewedAt.HasValue && ViewData.ModelState.IsValid ? "true" : "false")" aria-live="polite">@(Model.ReviewedAt.HasValue && ViewData.ModelState.IsValid ? "Saved" : "Save grade and feedback")</button></form></div>
+<partial name="_ReviewForm" model="Model" /></div>
+<partial name="_SubmissionHistory" model="Model" />
 
 @section Scripts {
     <script src="~/js/edupilot-feedback.js" asp-append-version="true"></script>

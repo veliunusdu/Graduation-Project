@@ -1,6 +1,8 @@
 using HomeworkPlatform.Web.Models.Domain;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using System.Text.Json;
 namespace HomeworkPlatform.Web.Data;
 
 public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : IdentityDbContext<ApplicationUser>(options)
@@ -13,6 +15,9 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Assignment> Assignments => Set<Assignment>();
     public DbSet<StudentCourse> StudentCourses => Set<StudentCourse>();
     public DbSet<Submission> Submissions => Set<Submission>();
+    public DbSet<SubmissionVersion> SubmissionVersions => Set<SubmissionVersion>();
+    public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<StudentSummary> StudentSummaries => Set<StudentSummary>();
     public DbSet<AIAnalysis> AIAnalyses => Set<AIAnalysis>();
     public DbSet<AIAnalysisFinding> AIAnalysisFindings => Set<AIAnalysisFinding>();
     public DbSet<AIConversation> AIConversations => Set<AIConversation>();
@@ -57,6 +62,26 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<Submission>().HasOne(s => s.Assignment).WithMany().HasForeignKey(s => s.AssignmentId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Submission>().HasOne<ApplicationUser>().WithMany().HasForeignKey(s => s.StudentId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Submission>().HasIndex(s => new { s.AssignmentId, s.StudentId }).IsUnique();
+        SaveAsJson(builder.Entity<Submission>().Property(s => s.RubricScores));
+        var version = builder.Entity<SubmissionVersion>();
+        SaveAsJson(version.Property(v => v.RubricScores));
+        version.HasOne(v => v.Assignment).WithMany().HasForeignKey(v => v.AssignmentId).OnDelete(DeleteBehavior.Restrict);
+        version.HasOne<ApplicationUser>().WithMany().HasForeignKey(v => v.StudentId).OnDelete(DeleteBehavior.Restrict);
+        // Also stops two simultaneous resubmissions from storing the same graded version twice.
+        version.HasIndex(v => new { v.AssignmentId, v.StudentId, v.ReviewedAt }).IsUnique();
+        version.HasIndex(v => v.StoredFileName);
+        var summary = builder.Entity<StudentSummary>();
+        summary.HasOne<ApplicationUser>().WithMany().HasForeignKey(s => s.TeacherId).OnDelete(DeleteBehavior.Restrict);
+        summary.HasOne<ApplicationUser>().WithMany().HasForeignKey(s => s.StudentId).OnDelete(DeleteBehavior.Restrict);
+        summary.HasOne<Course>().WithMany().HasForeignKey(s => s.CourseId).OnDelete(DeleteBehavior.Cascade);
+        summary.HasIndex(s => new { s.TeacherId, s.StudentId }).IsUnique().HasFilter("\"CourseId\" IS NULL");
+        summary.HasIndex(s => new { s.TeacherId, s.StudentId, s.CourseId }).IsUnique();
+        var notification = builder.Entity<Notification>();
+        notification.HasOne<ApplicationUser>().WithMany().HasForeignKey(n => n.UserId).OnDelete(DeleteBehavior.Cascade);
+        notification.HasOne(n => n.Assignment).WithMany().HasForeignKey(n => n.AssignmentId).OnDelete(DeleteBehavior.Cascade);
+        notification.HasIndex(n => new { n.UserId, n.ReadAt });
+        // Only reminders have a date, so this allows one reminder per student, assignment and due date.
+        notification.HasIndex(n => new { n.UserId, n.AssignmentId, n.DueDate }).IsUnique();
         var analysis = builder.Entity<AIAnalysis>();
         analysis.HasOne(a => a.Submission).WithMany().HasForeignKey(a => a.SubmissionId).OnDelete(DeleteBehavior.Cascade);
         analysis.HasIndex(a => a.SubmissionId).IsUnique()
@@ -91,4 +116,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<AIMessage>().Property(m => m.Content).HasMaxLength(6000);
         builder.Entity<AIMessage>().Property(m => m.NextStep).HasMaxLength(1000);
     }
+
+    private static void SaveAsJson(Microsoft.EntityFrameworkCore.Metadata.Builders.PropertyBuilder<List<RubricScore>> property) =>
+        property.HasDefaultValueSql("'[]'").HasConversion(
+            scores => JsonSerializer.Serialize(scores, JsonSerializerOptions.Default),
+            json => JsonSerializer.Deserialize<List<RubricScore>>(json, JsonSerializerOptions.Default) ?? new(),
+            new ValueComparer<List<RubricScore>>((a, b) => a!.SequenceEqual(b!),
+                scores => scores.Aggregate(0, (hash, score) => HashCode.Combine(hash, score)), scores => scores.ToList()));
 }

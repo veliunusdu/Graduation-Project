@@ -1,0 +1,7 @@
+@using System.Globalization
+@model HomeworkPlatform.Web.Models.AnalyticsStudentRow
+@if (Model.Trend is double trend)
+{
+    var change = Math.Abs(trend).ToString("0.#", CultureInfo.InvariantCulture);
+    <small>@(change == "0" ? "Same as earlier average" : trend > 0 ? $"▲ {change} above earlier average" : $"▼ {change} below earlier average")</small>
+}

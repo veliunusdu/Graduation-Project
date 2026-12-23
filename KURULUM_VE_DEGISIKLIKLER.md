@@ -2,7 +2,7 @@
 
 ## Çalıştırma
 
-ZIP'i çıkartın, `Graduation-Project-main/HomeworkPlatform.sln` dosyasını Visual Studio ile açın. Başlangıç projesi `HomeworkPlatform.Web` seçiliyken F5 ile çalıştırın. İlk açılışta veritabanı güncellenir; örnek hesaplar, dersler ve öğrenci ders kayıtları hazırlanır.
+ZIP'i çıkartın, `Graduation-Project-main/HomeworkPlatform.sln` dosyasını Visual Studio ile açın. Başlangıç projesi `HomeworkPlatform.Web` seçiliyken F5 ile çalıştırın. İlk açılışta `shared-db` klasöründeki hazır veritabanı ve ders dosyaları kendiliğinden yerine kopyalanır; hesaplar, dersler, örnek ödev ve ders notları hazır gelir. Bilgisayarda zaten bir veritabanı varsa ona dokunulmaz. Ayrıntılar: [shared-db/README.md](shared-db/README.md)
 
 PowerShell ile çalıştırmak için proje ana klasöründe:
 
@@ -36,6 +36,8 @@ Bunlar yerel geliştirme için örnek hesaplardır. Örnek veri hazırlama yaln�
 - Öğretmen yalnızca kendi derslerini yönetir; öğrenciler yalnızca kayıtlı oldukları dersleri görür.
 
 ## Başlangıç verilerini değiştirme
+
+`shared-db/web/homework.db` varken ilk açılışta oradaki veriler kullanılır. Bunun yerine aşağıdaki listeyle boş bir veritabanı hazırlamak için `web/appsettings.Development.json` içindeki `SharedData:Folder` değerini `""` yapın.
 
 Gerçek hesap ve ders listesi, ilk çalıştırmadan önce `web/Data/initial-data.json` dosyasından düzenlenebilir. `Accounts` bölümünde kullanıcıların adı, soyadı, e-postası, başlangıç şifresi ve rolü ile `EducationLevel` değeri; öğrenciler için ayrıca `StudentClass` bulunur. `Courses` bölümünde ders, öğretmenin e-postası ve kayıtlı öğrencilerin e-postaları yer alır.
 

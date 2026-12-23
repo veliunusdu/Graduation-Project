@@ -1,0 +1,13 @@
+@using System.Globalization
+@model IEnumerable<(HomeworkPlatform.Web.Models.ProgressTopic Topic, string Detail)>
+<ul class="ep-an-bars">
+    @foreach (var (topic, detail) in Model)
+    {
+        var percent = topic.Percent.ToString("0.#", CultureInfo.InvariantCulture);
+        <li>
+            <div class="ep-an-bar-label">@topic.Name<small>@detail</small></div>
+            <div class="ep-an-track"><span style="width:@percent%"></span></div>
+            <b>@percent%</b>
+        </li>
+    }
+</ul>

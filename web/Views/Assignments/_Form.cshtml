@@ -28,7 +28,10 @@
             <input asp-for="Draft!.Requirements[i].Weight" class="form-control" />
         </fieldset>
     }
+    <div data-rubric-editor>
     <h2 class="h5">Grading rubric</h2>
+    <p class="small ep-muted">The criteria must total 100 points.</p>
+    <div data-rubric-rows>
     @for (var i = 0; i < draft.Rubric.Count; i++)
     {
         <fieldset class="border rounded p-3 mb-3">
@@ -38,10 +41,14 @@
             <label asp-for="Draft!.Rubric[i].Description">Description</label>
             <textarea asp-for="Draft!.Rubric[i].Description" class="form-control mb-2" rows="2"></textarea>
             <label asp-for="Draft!.Rubric[i].Points">Points</label>
-            <input asp-for="Draft!.Rubric[i].Points" class="form-control" />
+            <input asp-for="Draft!.Rubric[i].Points" class="form-control" data-rubric-points />
         </fieldset>
     }
+    </div>
+    <p class="ep-rubric-total mb-3" data-rubric-total role="status"></p>
+    </div>
 }
+@if (Model.Draft == null) { <partial name="_RubricEditor" model="Model" /> }
 <div class="ep-attachment-upload mb-3"><label asp-for="Attachments">Requirements attachments (optional)</label><p class="small ep-muted">Add PDF, DOCX, PPTX or TXT files. Up to 5 attachments per assignment; new uploads may total 20 MB.</p><input asp-for="Attachments" type="file" multiple accept=".pdf,.docx,.pptx,.txt" class="form-control" /><span asp-validation-for="Attachments" class="text-danger"></span></div>
 @if(Model.ExistingAttachments.Count>0){<div class="mb-3"><h2>Current attachments</h2>@foreach(var file in Model.ExistingAttachments){<div class="ep-attachment"><a asp-controller="AssignmentFiles" asp-action="Download" asp-route-id="@file.Id">@file.OriginalFileName</a><span class="small ep-muted">@((file.FileSize/1024.0).ToString("0.0")) KB</span></div>}<p class="small ep-muted mt-2">Existing attachments are kept when you save changes.</p></div>}
 <button class="btn btn-primary" type="submit">@(Model.Draft == null ? "Save assignment" : "Publish assignment")</button>

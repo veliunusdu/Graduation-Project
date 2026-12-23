@@ -1,0 +1,31 @@
+@using System.Globalization
+@model IReadOnlyList<HomeworkPlatform.Web.Models.NotificationRow>
+@{ ViewData["Title"] = "Notifications"; }
+<div class="ep-teacher-heading">
+    <div><h1>Notifications</h1><p>The latest updates from your courses.</p></div>
+    @if (Model.Any(item => item.Unread))
+    {
+        <form asp-action="MarkAllRead" method="post"><button type="submit" class="btn btn-light">Mark all as read</button></form>
+    }
+</div>
+<div class="ep-card">
+    @if (Model.Count == 0)
+    {
+        <div class="ep-empty"><h2>No notifications yet</h2><p>@(User.IsInRole(HomeworkPlatform.Web.Security.AppRoles.Teacher) ? "You will see new submissions here." : "You will see new assignments, due dates and grades here.")</p></div>
+    }
+    else
+    {
+        <ul class="ep-notifications">
+            @foreach (var item in Model)
+            {
+                <li class="@(item.Unread ? "is-unread" : "")">
+                    <a asp-action="Open" asp-route-id="@item.Id">
+                        <partial name="_EduPilotIcon" model="item.Icon" />
+                        <span><strong>@item.Text</strong><small>@item.CourseName · @item.CreatedAt.ToString("dd MMM yyyy, HH:mm", CultureInfo.InvariantCulture) UTC</small></span>
+                        @if (item.Unread){<em>New</em>}
+                    </a>
+                </li>
+            }
+        </ul>
+    }
+</div>

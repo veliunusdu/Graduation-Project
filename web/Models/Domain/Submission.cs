@@ -10,6 +10,7 @@ public class Submission
     [MaxLength(10000)] public string? TeacherFeedback { get; set; }
     public int? TeacherGrade { get; set; }
     public DateTime? ReviewedAt { get; set; }
+    public List<RubricScore> RubricScores { get; set; } = [];
     [MaxLength(39)] public string? StoredFileName { get; set; }
     [MaxLength(200)] public string? OriginalFileName { get; set; }
     public long? FileSize { get; set; }

@@ -7,13 +7,18 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 namespace HomeworkPlatform.Web.Controllers;
 [Authorize(Roles = AppRoles.Student)]
-public class StudentController(UserManager<ApplicationUser> users, StudentPanelReader panel) : Controller
+public class StudentController(UserManager<ApplicationUser> users, StudentPanelReader panel, StudentProgressReader progress, StudySuggestionFinder suggestions) : Controller
 {
     [HttpGet] public async Task<IActionResult> Index()
     {
         var user = await users.GetUserAsync(User);
         if (user == null) return Challenge();
         return View(new StudentDashboardViewModel(user, await panel.Courses(user.Id), await panel.Assignments(user.Id)));
+    }
+    [HttpGet] public async Task<IActionResult> Progress(int? courseId, CancellationToken ct)
+    {
+        if (await progress.ReadAsync(users.GetUserId(User)!, courseId, ct) is not { } model) return NotFound();
+        return View(model with { Suggestions = await suggestions.FindAsync(model.ToImprove, ct) });
     }
     [HttpGet] public async Task<IActionResult> Search(string? q)
     {

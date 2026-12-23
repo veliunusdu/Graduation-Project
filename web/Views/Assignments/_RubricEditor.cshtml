@@ -1,0 +1,18 @@
+@model HomeworkPlatform.Web.Models.Work.AssignmentForm
+@using HomeworkPlatform.Web.Models.Work
+<div class="mb-4" data-rubric-editor>
+    <h2>Grading rubric (optional)</h2>
+    <p class="small ep-muted">Add up to 8 criteria that total 100 points; the grade is then calculated for you. Without criteria you give one grade. Students can see the rubric. Changes here do not alter grades you have already given.</p>
+    <input type="hidden" name="RubricEdited" value="true" />
+    <div data-rubric-rows>
+        @for (var i = 0; i < Model.Rubric.Count; i++)
+        {
+            <partial name="_RubricRow" model="(i.ToString(), Model.Rubric[i])" />
+        }
+    </div>
+    <template><partial name="_RubricRow" model='("new", new RubricRowForm())' /></template>
+    <div class="d-flex flex-wrap gap-3 align-items-center">
+        <button type="button" class="btn btn-light btn-sm mt-0" data-rubric-add>Add criterion</button>
+        <span class="ep-rubric-total" data-rubric-total role="status"></span>
+    </div>
+</div>

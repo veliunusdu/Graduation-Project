@@ -1,0 +1,5 @@
+INNER JOIN yalnızca iki tabloda da eşleşen satırları döndürür.
+RIGHT JOIN sağ tablonun tüm satırlarını döndürür.
+LEFT JOIN sol tablonun tüm satırlarını döndürür. Örneğin müşteriler
+solda ve siparişler sağdaysa, sipariş vermeyen müşteriler de görünür.
+Bu müşterilerin sipariş sütunları NULL olur.
