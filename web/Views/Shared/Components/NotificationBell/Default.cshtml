@@ -1,0 +1,2 @@
+@model int
+<a class="ep-bell" asp-controller="Notifications" asp-action="Index" aria-label="Notifications@(Model > 0 ? $", {Model} unread" : "")" title="Notifications"><svg class="ep-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9M10 21h4" /></svg>@if (Model > 0){<span aria-hidden="true">@(Model > 99 ? "99+" : Model.ToString())</span>}</a>

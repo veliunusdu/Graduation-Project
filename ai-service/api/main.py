@@ -7,6 +7,7 @@ from starlette.concurrency import run_in_threadpool
 from agents.author import DraftRequest, DraftResponse, draft
 from agents.chat import AgentError
 from agents.reviewer import ReviewRequest, ReviewResponse, review
+from agents.student_summary import StudentFacts, StudentSummaryResponse, summarize
 from agents.submission_analysis import analyze_submission
 from agents.submission_suggestions import with_teacher_suggestions
 from config.settings import settings
@@ -176,6 +177,15 @@ def review_assignment(request: ReviewRequest):
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except VectorStoreError as exc:
         raise HTTPException(status_code=500, detail="Vector store operation failed.") from exc
+
+
+@app.post("/students/summary", response_model=StudentSummaryResponse)
+def summarize_student(facts: StudentFacts):
+    """Draft a short, anonymous progress summary for the teacher to edit."""
+    try:
+        return summarize(facts)
+    except AgentError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post("/tutor/answer", response_model=TutorAnswer)

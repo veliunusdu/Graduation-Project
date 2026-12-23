@@ -129,13 +129,14 @@ public class SubmissionFileTests
         Assert.Equal(HttpStatusCode.Redirect, (await Upload(student, url, "second.py", "print('hello')"u8.ToArray())).StatusCode);
         var updated = await f.ReadAsync(db => db.Submissions.SingleAsync(x => x.Id == s.Id));
         Assert.Equal("second.py", updated.OriginalFileName); Assert.Null(updated.ReviewedAt);
-        Assert.False(File.Exists(Path.Combine(Storage(f), s.StoredFileName!))); Assert.Equal(1, FileCount(f));
+        // The graded version keeps its file for the teacher; only ungraded files are cleaned up.
+        Assert.True(File.Exists(Path.Combine(Storage(f), s.StoredFileName!))); Assert.Equal(2, FileCount(f));
         Assert.Equal(HttpStatusCode.Redirect, (await Upload(student, url, null, null, new() { ["Content"] = "Updated text" })).StatusCode);
         Assert.Equal(updated.StoredFileName, await f.ReadAsync(db => db.Submissions.Where(x => x.Id == s.Id).Select(x => x.StoredFileName).SingleAsync()));
         Assert.Equal(HttpStatusCode.OK, (await Upload(student, url, null, null, new() { ["RemoveFile"] = "true" })).StatusCode);
-        Assert.Equal(1, FileCount(f));
+        Assert.Equal(2, FileCount(f));
         Assert.Equal(HttpStatusCode.Redirect, (await Upload(student, url, null, null, new() { ["RemoveFile"] = "true", ["Content"] = "Keep text" })).StatusCode);
-        Assert.Equal(0, FileCount(f));
+        Assert.Equal(1, FileCount(f));
         Assert.Equal(HttpStatusCode.NotFound, (await student.GetAsync($"/SubmissionFiles/Download/{s.Id}")).StatusCode);
     }
 

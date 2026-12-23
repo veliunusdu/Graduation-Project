@@ -12,7 +12,7 @@ namespace HomeworkPlatform.Web.Controllers;
 [Authorize(Roles = AppRoles.Student)]
 [RequestSizeLimit(SubmissionFileOptions.RequestSizeLimit)]
 [RequestFormLimits(MultipartBodyLengthLimit = SubmissionFileOptions.RequestSizeLimit)]
-public class SubmissionsController(ApplicationDbContext database, SubmissionFileStore files, ILogger<SubmissionsController> logger) : Controller
+public class SubmissionsController(ApplicationDbContext database, SubmissionFileStore files, HomeworkPlatform.Web.Services.NotificationCenter notifications, ILogger<SubmissionsController> logger) : Controller
 {
     private string UserId => User.FindFirstValue(ClaimTypes.NameIdentifier)!;
     private IQueryable<Submission> Owned => database.Submissions.Include(s => s.Assignment).ThenInclude(a => a.Course).Include(s => s.Assignment).ThenInclude(a => a.Attachments).Where(s => s.StudentId == UserId);
@@ -48,6 +48,7 @@ public class SubmissionsController(ApplicationDbContext database, SubmissionFile
         var submission = new Submission { AssignmentId = assignmentId, StudentId = UserId, Content = model.Content ?? "" };
         SetFile(submission, upload);
         database.Submissions.Add(submission);
+        await notifications.AddNewSubmissionAsync(submission);
         try { await database.SaveChangesAsync(); }
         catch (DbUpdateException)
         {
@@ -76,10 +77,13 @@ public class SubmissionsController(ApplicationDbContext database, SubmissionFile
         var upload = await SaveUpload(model);
         if (!ModelState.IsValid) return View(model);
         var oldFile = submission.StoredFileName;
+        KeepGradedVersion(submission);
         if (upload != null) SetFile(submission, upload);
         else if (model.RemoveFile) SetFile(submission, null);
         submission.Content = model.Content ?? ""; submission.UpdatedAt = DateTime.UtcNow;
         submission.TeacherFeedback = null; submission.TeacherGrade = null; submission.ReviewedAt = null;
+        submission.RubricScores = [];
+        await notifications.AddNewSubmissionAsync(submission);
         try { await database.SaveChangesAsync(); }
         catch (DbUpdateException)
         {
@@ -87,7 +91,7 @@ public class SubmissionsController(ApplicationDbContext database, SubmissionFile
             ModelState.AddModelError("", "Your changes could not be saved. Please try again.");
             return View(model);
         }
-        if (oldFile != submission.StoredFileName) files.DeleteIfPresent(oldFile);
+        if (oldFile != submission.StoredFileName) await DeleteUnusedFile(oldFile);
         TempData["SubmissionNotice"] = "Your submission was updated and is awaiting review.";
         return RedirectToAction(nameof(Details), new { id });
     }
@@ -100,6 +104,7 @@ public class SubmissionsController(ApplicationDbContext database, SubmissionFile
     {
         var submission = await Owned.SingleOrDefaultAsync(s => s.Id == id);
         if (submission == null) return NotFound();
+        KeepGradedVersion(submission);
         database.Submissions.Remove(submission);
         try { await database.SaveChangesAsync(); }
         catch (DbUpdateException)
@@ -107,10 +112,22 @@ public class SubmissionsController(ApplicationDbContext database, SubmissionFile
             ModelState.AddModelError("", "Your submission could not be deleted. Please try again.");
             return View("Delete", submission);
         }
-        files.DeleteIfPresent(submission.StoredFileName);
+        await DeleteUnusedFile(submission.StoredFileName);
         TempData["SubmissionNotice"] = "Your submission was withdrawn. You can submit your work again.";
         if (await CanSubmit(submission.AssignmentId)) return RedirectToAction("Details", "StudentWork", new { id = submission.AssignmentId });
         return RedirectToAction(nameof(Index));
+    }
+
+    // The grade and feedback stay available to the teacher after the student changes or withdraws the work.
+    private void KeepGradedVersion(Submission submission)
+    {
+        if (SubmissionVersion.From(submission) is { } version) database.SubmissionVersions.Add(version);
+    }
+
+    private async Task DeleteUnusedFile(string? storedName)
+    {
+        if (storedName != null && !await database.SubmissionVersions.AnyAsync(v => v.StoredFileName == storedName))
+            files.DeleteIfPresent(storedName);
     }
 
     private void ValidateContents(SubmissionForm model, bool hasExistingFile)

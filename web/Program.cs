@@ -34,6 +34,11 @@ builder.Services.ConfigureApplicationCookie(options =>
 builder.Services.AddScoped<TeacherProvisioner>();
 builder.Services.AddScoped<InitialDataSeeder>();
 builder.Services.AddScoped<HomeworkPlatform.Web.Services.StudentPanelReader>();
+builder.Services.AddScoped<HomeworkPlatform.Web.Services.TeacherAnalyticsReader>();
+builder.Services.AddScoped<HomeworkPlatform.Web.Services.NotificationCenter>();
+builder.Services.AddScoped<HomeworkPlatform.Web.Services.StudentProgressReader>();
+builder.Services.AddMemoryCache();
+builder.Services.AddScoped<HomeworkPlatform.Web.Services.StudySuggestionFinder>();
 builder.Services.AddOptions<AIServiceOptions>().BindConfiguration(AIServiceOptions.SectionName)
     .ValidateDataAnnotations().Validate(o => o.HasValidBaseUrl(), "AIService:BaseUrl must be an HTTP(S) URL without credentials, query or fragment.").ValidateOnStart();
 builder.Services.AddHttpClient<AIServiceClient>((services, client) =>
@@ -42,6 +47,7 @@ builder.Services.AddHttpClient<AIServiceClient>((services, client) =>
     client.BaseAddress = new Uri(options.BaseUrl.TrimEnd('/') + "/");
     client.Timeout = Timeout.InfiniteTimeSpan;
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddScoped<StudentSummaryWriter>();
 builder.Services.AddOptions<SubmissionFileOptions>().BindConfiguration(SubmissionFileOptions.SectionName)
     .ValidateDataAnnotations().ValidateOnStart();
 builder.Services.AddScoped<SubmissionFileStore>();
@@ -60,6 +66,7 @@ if (commandMode)
     await app.DisposeAsync();
     return;
 }
+SharedDatabase.CopyIfMissing(app.Services);
 await IdentityInitializer.InitializeAsync(app.Services);
 await InitialDataSeeder.InitializeAsync(app.Services);
 if (!app.Environment.IsDevelopment())

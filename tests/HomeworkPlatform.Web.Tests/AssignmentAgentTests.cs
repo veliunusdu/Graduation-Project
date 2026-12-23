@@ -93,12 +93,15 @@ public class AssignmentAgentTests
             ["Draft.Requirements[0].Weight"] = "90",
             ["Draft.Rubric[0].Criterion"] = "Comparison",
             ["Draft.Rubric[0].Description"] = "Explain both alternatives.",
-            ["Draft.Rubric[0].Points"] = "90",
+            ["Draft.Rubric[0].Points"] = "100",
             ["DueDate"] = "2026-12-01"
         };
         var invalid = new Dictionary<string, string>(publish) { ["Draft.Rubric[0].Points"] = "0" };
         Assert.Equal(HttpStatusCode.OK, (await FormClient.PostAsync(teacher, createUrl, invalid)).StatusCode);
         Assert.False(await f.ReadAsync(db => db.Assignments.AnyAsync(a => a.Title == publish["Title"])));
+
+        var incomplete = new Dictionary<string, string>(publish) { ["Draft.Rubric[0].Points"] = "90" };
+        Assert.Contains("add 10 more", await (await FormClient.PostAsync(teacher, createUrl, incomplete)).Content.ReadAsStringAsync());
 
         var saved = await FormClient.PostAsync(teacher, createUrl, publish);
         Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
@@ -110,7 +113,7 @@ public class AssignmentAgentTests
         Assert.Equal(HomeworkPlatform.Web.Models.Domain.Difficulty.Advanced, assignment.Difficulty);
         Assert.Equal("Compare candidate keys.", assignment.LearningObjectives);
         Assert.Equal(90, Assert.Single(assignment.Requirements).Weight);
-        Assert.Equal(90, Assert.Single(assignment.RubricCriteria).Points);
+        Assert.Equal(100, Assert.Single(assignment.RubricCriteria).Points);
         using var student = await f.StudentAsync();
         var published = await student.GetStringAsync($"/StudentWork/Details/{assignment.Id}");
         Assert.Contains("Compare candidate keys.", published);

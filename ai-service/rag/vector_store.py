@@ -8,6 +8,7 @@ from typing import Callable, Protocol
 
 from config.settings import settings
 from rag.embedding import embedding_client
+from rag.shared_index import DEFAULT_INDEX, copy_if_missing
 from schemas.document import ProcessedChunk, RetrievedChunk
 
 
@@ -435,4 +436,6 @@ def _rank_chunks(
     return ranked[:top_k]
 
 
+if settings.VECTOR_DB_PATH == DEFAULT_INDEX:
+    copy_if_missing(DEFAULT_INDEX)
 vector_store = SQLiteVectorStore(settings.VECTOR_DB_PATH, model_identity=embedding_client.model_identity)

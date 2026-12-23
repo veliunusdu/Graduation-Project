@@ -28,6 +28,9 @@
         else if (queryCourse > 0) { targetController = "Courses"; targetAction = "Details"; targetId = queryCourse; label = "Back to course"; }
         else { targetController = "Courses"; label = "Back to courses"; }
     }
+    else if (controller == "Teacher" && action == "StudentAnalytics") {
+        targetAction = "Analytics"; label = "Back to analytics"; courseFilter = queryCourse > 0 ? queryCourse : null;
+    }
     else if (controller == "StudentCourses") {
         targetController = "StudentCourses"; label = "Back to courses";
         if (action == "Index") { targetController = "Student"; label = "Back to dashboard"; }

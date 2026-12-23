@@ -1,7 +1,7 @@
 @{
     var controller = ViewContext.RouteData.Values["controller"]?.ToString();
-    var teacherPages = new[] { "Teacher", "Courses", "Assignments", "CourseMaterials", "AIStatus" };
+    var teacherPages = new[] { "Teacher", "Courses", "Assignments", "CourseMaterials", "AIStatus", "Notifications" };
     Layout = User.IsInRole(HomeworkPlatform.Web.Security.AppRoles.Teacher) && teacherPages.Contains(controller)
-        ? "_TeacherLayout" : User.IsInRole(HomeworkPlatform.Web.Security.AppRoles.Student) && new[] { "Student", "StudentCourses", "StudentWork", "Submissions", "CourseMaterials", "AIStatus" }.Contains(controller)
+        ? "_TeacherLayout" : User.IsInRole(HomeworkPlatform.Web.Security.AppRoles.Student) && new[] { "Student", "StudentCourses", "StudentWork", "Submissions", "CourseMaterials", "AIStatus", "Notifications" }.Contains(controller)
         ? "_StudentLayout" : "_Layout";
 }

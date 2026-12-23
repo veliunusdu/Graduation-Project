@@ -42,3 +42,47 @@
 [data-material-auto-refresh] .ep-teacher-table td:nth-child(3),[data-material-auto-refresh] .ep-teacher-table td:nth-child(4){grid-column:1/-1}
 [data-material-auto-refresh] .ep-material-status-note{max-width:none}
 }
+
+/* Teacher analytics: class overview and student detail. */
+.ep-an-summary{grid-template-columns:repeat(4,minmax(0,1fr))}.ep-an-summary .ep-summary small{display:block;font-size:12px;color:#667085;margin-top:4px}
+.ep-an-columns{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px;align-items:start}.ep-an-columns-even{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ep-an-card{padding:24px;margin-bottom:24px}.ep-an-table{margin-bottom:24px;overflow:hidden}.ep-an-table-heading{padding:24px 24px 14px}.ep-an-empty{padding:0 24px 24px;margin:0}
+.ep-an-card h2,.ep-an-table h2{font-size:17px;font-weight:600;margin:0 0 8px}.ep-an-card h3{font-size:14px;font-weight:600;margin:16px 0 8px}
+.ep-an-note{font-size:13px;line-height:1.55;color:#667085;margin:0 0 16px;max-width:75ch}.ep-an-table .ep-an-note{margin:0}
+.ep-an-card ul:not(.ep-an-bars){margin:0;padding-left:18px;font-size:14px;line-height:1.7}.ep-an-card li small{color:#667085;margin-left:4px}
+.ep-an-bars{list-style:none;margin:0;padding:0}.ep-an-scroll{max-height:420px;overflow-y:auto}
+.ep-an-bars li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) 40px;gap:14px;align-items:center;padding:10px 0;font-size:13px}
+.ep-an-bands li{grid-template-columns:56px minmax(0,1fr) 28px}
+.ep-an-bar-label{min-width:0;overflow-wrap:anywhere}.ep-an-bar-label a{color:#4f46e5;text-decoration:none}.ep-an-bar-label small{display:block;margin:2px 0 0!important}
+.ep-an-track{height:14px;background:#eeedfc;border-radius:0 4px 4px 0}.ep-an-track span{display:block;height:100%;background:#4f46e5;border-radius:0 4px 4px 0}
+.ep-an-bars b{font-weight:600;font-variant-numeric:tabular-nums}.ep-an-none{font-size:12px;color:#667085}.ep-an-neutral{background:#f3f4f6;color:#4b5563}
+.ep-an-attention{display:flex;gap:16px;align-items:flex-start}
+.ep-an-legend{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px;margin-bottom:10px}.ep-an-legend small{color:#667085}
+.ep-an-legend span::before{content:"";display:inline-block;width:16px;height:3px;border-radius:2px;margin-right:7px;vertical-align:middle}.ep-an-key-student::before{background:#4f46e5}.ep-an-key-class::before{background:#d97706}
+.ep-an-chart{display:block;width:100%;height:auto}.ep-an-chart text{font-size:12px;fill:#667085}.ep-an-grid{stroke:#e9ebf2;stroke-width:1}
+.ep-an-chart path{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}.ep-an-line-student{stroke:#4f46e5}.ep-an-line-class{stroke:#d97706}
+.ep-an-chart circle{stroke:#fff;stroke-width:2}.ep-an-dot-student{fill:#4f46e5}.ep-an-dot-class{fill:#d97706}
+.ep-an-card>.ep-muted{font-size:14px}.ep-form-card #analytics-course{padding-right:40px}
+.ep-an-hit{fill:transparent}.ep-an-chart g:hover .ep-an-hit{fill:#4f46e50d}
+@media(max-width:991px){.ep-an-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.ep-an-columns{grid-template-columns:minmax(0,1fr);gap:0}}
+@media(max-width:575px){.ep-an-card{padding:18px 16px}.ep-an-table-heading{padding:18px 16px 12px}.ep-an-bars li{gap:8px 12px;grid-template-columns:minmax(0,1fr) 40px}.ep-an-bars .ep-an-bar-label{grid-column:1/-1}}
+
+/* Rubric editing, scoring and submission history. */
+.ep-rubric-row{background:#fcfcff}.ep-rubric-row-top{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:12px;margin-bottom:10px}
+.ep-rubric-score{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;padding:10px 0;border-bottom:1px solid #eef0f5}.ep-rubric-score label{margin:0;overflow-wrap:anywhere}.ep-rubric-score small{display:block;font-size:12px;line-height:1.5;color:#667085}
+.ep-rubric-points{display:flex;align-items:center;gap:8px;font-size:13px;white-space:nowrap}.ep-rubric-points input{width:84px}
+.ep-rubric-grade{font-size:14px;margin:14px 0 18px}.ep-rubric-grade strong{font-size:20px}
+.ep-version{border-top:1px solid #eef0f5;padding:12px 0;font-size:14px}.ep-version summary{cursor:pointer;font-weight:600}.ep-version summary small{font-weight:400;color:#667085;margin-left:6px}
+.ep-version h3{font-size:13px;font-weight:600;margin:14px 0 6px}.ep-version ul{margin:10px 0 0;padding-left:18px}.ep-version-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.ep-summary-form textarea{margin-bottom:12px}.ep-an-heading-row{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:flex-start}
+
+/* Notifications: the bell in both workspaces and the list. */
+.ep-bell{position:relative;margin-left:auto;flex-shrink:0;display:grid;place-items:center;width:42px;height:42px;border-radius:12px;color:#6b7280;text-decoration:none}.ep-bell:hover{background:#f5f4ff;color:#4f46e5}.ep-bell .ep-icon{width:21px;height:21px}
+.ep-bell span{position:absolute;top:1px;right:0;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#b91c1c;color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center}
+.ep-notifications{list-style:none;margin:0;padding:0}.ep-notifications li+li{border-top:1px solid #f0f2f7}.ep-notifications a{display:flex;gap:14px;align-items:center;padding:16px 22px;color:inherit;text-decoration:none}.ep-notifications a:hover{background:#fafbfe}
+.ep-notifications a>.ep-icon{color:#4f46e5}.ep-notifications a>span{flex:1;min-width:0;overflow-wrap:anywhere}.ep-notifications strong{display:block;font-size:14px;font-weight:500}.ep-notifications .is-unread{background:#f8f7ff}.ep-notifications .is-unread strong{font-weight:700}.ep-notifications small{font-size:12px;color:#667085}.ep-notifications em{font-style:normal;font-size:11px;font-weight:700;color:#4f46e5}
+.ep-notifications li:first-child{border-radius:18px 18px 0 0}.ep-notifications li:last-child{border-radius:0 0 18px 18px}
+
+/* Rubric total under the criteria. */
+.ep-rubric-total{font-size:13px;font-weight:600;color:#92400e}.ep-rubric-total.is-complete{color:#065f46}.ep-rubric-total.is-error{color:#991b1b}
+@media(max-width:575px){.ep-bell{width:36px;height:36px}.ep-notifications a{padding:14px 16px}}

@@ -1,0 +1,38 @@
+@model HomeworkPlatform.Web.Models.Domain.Submission
+@{
+    var saved = Model.ReviewedAt.HasValue && ViewData.ModelState.IsValid;
+    var rubric = Model.Assignment.RubricCriteria.OrderBy(r => r.Order).ToList();
+    string? Posted(string key, string? current) => ViewData.ModelState.TryGetValue(key, out var state) ? state.AttemptedValue : current;
+}
+<form asp-action="Review" asp-route-id="@Model.Id" method="post" class="ep-form-card">
+    <h2 class="mt-0">Grade and feedback</h2>
+    <div asp-validation-summary="All" class="text-danger"></div>
+    @if (rubric.Count == 0)
+    {
+        <div class="mb-3">
+            <label for="Grade">Grade (0-100)</label>
+            <input id="Grade" name="Grade" type="number" min="0" max="100" required value="@Posted("Grade", Model.TeacherGrade?.ToString())" class="form-control" />
+        </div>
+    }
+    else
+    {
+        @if (Model.TeacherGrade.HasValue && Model.RubricScores.Count == 0)
+        {
+            <p class="small ep-muted">Graded @Model.TeacherGrade as a single grade. Saving criterion points replaces it.</p>
+        }
+        @foreach (var row in rubric)
+        {
+            var given = Model.RubricScores.FirstOrDefault(s => s.Criterion == row.Criterion && s.Points <= row.Points)?.Points.ToString();
+            <div class="ep-rubric-score">
+                <div><label for="score-@row.Id">@row.Criterion</label>@if (row.Description.Length > 0){<small>@row.Description</small>}</div>
+                <div class="ep-rubric-points"><input id="score-@row.Id" name="Scores[@row.Id]" type="number" min="0" max="@row.Points" required value="@Posted($"Scores[{row.Id}]", given)" class="form-control" data-rubric-score /><span>/ @row.Points</span></div>
+            </div>
+        }
+        <p class="ep-rubric-grade">Grade: <strong data-rubric-grade aria-live="polite">@(Model.TeacherGrade?.ToString() ?? "—")</strong> / 100</p>
+    }
+    <div class="mb-3">
+        <label for="Feedback">Teacher feedback</label>
+        <textarea id="Feedback" name="Feedback" maxlength="10000" required class="form-control" rows="9">@Posted("Feedback", Model.TeacherFeedback)</textarea>
+    </div>
+    <button id="save-review" class="btn @(saved ? "ep-button-saved" : "btn-primary")" type="submit" data-saved="@(saved ? "true" : "false")" aria-live="polite">@(saved ? "Saved" : "Save grade and feedback")</button>
+</form>

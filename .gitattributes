@@ -20,3 +20,7 @@ samples/ai-rag-smoke/empty-content/whitespace.txt -whitespace
 # Preserve Week7 recipe/evidence bytes; referenced corpus remains unchanged.
 samples/week7-rag/** -text whitespace=cr-at-eol
 Docs/TestEvidence/Week7/** -text whitespace=cr-at-eol
+
+# Shared starting data: databases and stored uploads must stay byte for byte.
+shared-db/**/*.db binary
+shared-db/**/*.upload binary

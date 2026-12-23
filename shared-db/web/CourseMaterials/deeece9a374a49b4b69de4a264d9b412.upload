@@ -1,0 +1,12 @@
+Positive scores in Python
+
+A positive number is strictly greater than zero. Use a condition in a loop or generator expression to filter an input list before adding its values.
+
+For this assignment, write sum_positive_scores(scores). It accepts a list of integers and returns the sum of the strictly positive items. Ignore zero and negative items. Return 0 for an empty list or a list with no positive items.
+
+Examples:
+[5, -2, 0, 3] returns 8.
+[-4, 0, -1] returns 0.
+[] returns 0.
+
+When reviewing a submission, compare its filtering behavior against these examples.

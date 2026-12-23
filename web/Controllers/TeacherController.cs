@@ -2,6 +2,8 @@ using HomeworkPlatform.Web.Data;
 using HomeworkPlatform.Web.Models;
 using HomeworkPlatform.Web.Models.Domain;
 using HomeworkPlatform.Web.Security;
+using HomeworkPlatform.Web.Services;
+using HomeworkPlatform.Web.Services.AI;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -9,7 +11,8 @@ using Microsoft.EntityFrameworkCore;
 namespace HomeworkPlatform.Web.Controllers;
 
 [Authorize(Roles = AppRoles.Teacher)]
-public class TeacherController(ApplicationDbContext database, UserManager<ApplicationUser> users) : Controller
+public class TeacherController(ApplicationDbContext database, UserManager<ApplicationUser> users, TeacherAnalyticsReader analytics,
+    StudentSummaryWriter summaryWriter) : Controller
 {
     private string UserId => users.GetUserId(User)!;
 
@@ -40,7 +43,7 @@ public class TeacherController(ApplicationDbContext database, UserManager<Applic
     public async Task<IActionResult> Analytics([FromQuery] int? courseId, CancellationToken ct)
     {
         if (!ModelState.IsValid) return BadRequest();
-        var report = await ReadAnalyticsAsync(courseId, ct);
+        var report = await analytics.OverviewAsync(UserId, courseId, ct);
         return report == null ? NotFound() : View(report);
     }
 
@@ -48,53 +51,77 @@ public class TeacherController(ApplicationDbContext database, UserManager<Applic
     public async Task<IActionResult> AnalyticsData([FromQuery] int? courseId, CancellationToken ct)
     {
         if (!ModelState.IsValid) return BadRequest();
-        var report = await ReadAnalyticsAsync(courseId, ct);
+        var report = await analytics.OverviewAsync(UserId, courseId, ct);
         return report == null ? NotFound() : Ok(report);
     }
 
-    private async Task<TeacherAnalyticsViewModel?> ReadAnalyticsAsync(int? courseId, CancellationToken ct)
+    [HttpGet, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> StudentAnalytics([FromRoute] string? id, [FromQuery] int? courseId, CancellationToken ct)
+    {
+        if (!ModelState.IsValid) return BadRequest();
+        if (string.IsNullOrEmpty(id)) return NotFound();
+        var report = await analytics.StudentAsync(UserId, id, courseId, ct);
+        return report == null ? NotFound() : View(report with { Summary = await SavedSummaryAsync(id, courseId, ct) });
+    }
+
+    // Writes a new AI draft into the text box. Nothing is stored until the teacher saves it.
+    [HttpPost]
+    public async Task<IActionResult> StudentAnalytics([FromRoute] string? id, [FromQuery] int? courseId, [FromForm] string? text, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(id)) return NotFound();
+        var report = await analytics.StudentAsync(UserId, id, courseId, ct);
+        if (report == null) return NotFound();
+        var saved = await SavedSummaryAsync(id, courseId, ct);
+        var draft = await summaryWriter.DraftAsync(report, ct);
+        return View(report with
+        {
+            Summary = draft != null ? new(draft, saved.SavedAt, IsDraft: true)
+                : saved with { Text = text ?? saved.Text, Error = "The AI service could not write a summary. Check that it is running and try again. You can also write the summary yourself." }
+        });
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> SaveStudentSummary([FromRoute] string? id, [FromQuery] int? courseId, [FromForm] string? text, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(id)) return NotFound();
+        var report = await analytics.StudentAsync(UserId, id, courseId, ct);
+        if (report == null) return NotFound();
+        text = text?.Trim() ?? "";
+        if (text.Length > StudentSummary.MaxLength)
+            return View(nameof(StudentAnalytics), report with
+            {
+                Summary = (await SavedSummaryAsync(id, courseId, ct)) with { Text = text, Error = $"Keep the summary to {StudentSummary.MaxLength} characters." }
+            });
+        var teacherId = UserId;
+        var summary = await database.StudentSummaries.SingleOrDefaultAsync(s => s.TeacherId == teacherId && s.StudentId == id && s.CourseId == courseId, ct);
+        if (text.Length == 0)
+        {
+            if (summary != null) database.StudentSummaries.Remove(summary);
+        }
+        else
+        {
+            if (summary == null) database.StudentSummaries.Add(summary = new() { TeacherId = teacherId, StudentId = id, CourseId = courseId });
+            summary.Text = text; summary.UpdatedAt = DateTime.UtcNow;
+        }
+        await database.SaveChangesAsync(ct);
+        return RedirectToAction(nameof(StudentAnalytics), null, new { id, courseId }, "summary");
+    }
+
+    [HttpGet, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> ExportAnalytics([FromQuery] int? courseId, CancellationToken ct)
+    {
+        if (!ModelState.IsValid) return BadRequest();
+        var sheet = await analytics.GradeSheetAsync(UserId, courseId, ct);
+        return sheet == null ? NotFound() : File(AnalyticsWorkbook.Create(sheet, courseId == null), AnalyticsWorkbook.ContentType,
+            $"edupilot-analytics-{DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}.xlsx");
+    }
+
+    private async Task<StudentSummaryPanel> SavedSummaryAsync(string studentId, int? courseId, CancellationToken ct)
     {
         var teacherId = UserId;
-        var ownedCourses = database.Courses.AsNoTracking().Where(course => course.TeacherId == teacherId);
-        var options = await ownedCourses.OrderBy(course => course.Name).ThenBy(course => course.Id)
-            .Select(course => new AnalyticsCourse(course.Id, course.Name)).ToListAsync(ct);
-        if (courseId.HasValue && !options.Any(course => course.Id == courseId.Value)) return null;
-
-        var scopedCourses = courseId.HasValue ? ownedCourses.Where(course => course.Id == courseId.Value) : ownedCourses;
-        var submissions = database.Submissions.AsNoTracking()
-            .Where(submission => scopedCourses.Any(course => course.Id == submission.Assignment.CourseId));
-        var counts = await submissions.GroupBy(submission => submission.Assignment.CourseId)
-            .Select(group => new { CourseId = group.Key, Count = group.Count() })
-            .ToDictionaryAsync(row => row.CourseId, row => row.Count, ct);
-
-        var latest = from analysis in database.AIAnalyses.AsNoTracking()
-            join submission in submissions on analysis.SubmissionId equals submission.Id
-            where analysis.SubmissionVersion == submission.UpdatedAt &&
-                !database.AIAnalyses.Any(newer => newer.SubmissionId == analysis.SubmissionId
-                    && newer.SubmissionVersion == analysis.SubmissionVersion && newer.Id > analysis.Id)
-            select analysis;
-        var reportable = latest.Where(analysis => analysis.Status == AnalysisStatus.Completed || analysis.Status == AnalysisStatus.Partial);
-        var analyzed = await reportable.GroupBy(analysis => analysis.Submission.Assignment.CourseId)
-            .Select(group => new
-            {
-                CourseId = group.Key,
-                Completed = group.Count(analysis => analysis.Status == AnalysisStatus.Completed),
-                Partial = group.Count(analysis => analysis.Status == AnalysisStatus.Partial)
-            }).ToDictionaryAsync(row => row.CourseId, ct);
-        var issues = await database.AIAnalysisFindings.AsNoTracking()
-            .Where(finding => reportable.Any(analysis => analysis.Id == finding.AIAnalysisId))
-            .GroupBy(finding => new { finding.Category, finding.Severity })
-            .OrderByDescending(group => group.Count()).ThenBy(group => group.Key.Category).ThenBy(group => group.Key.Severity)
-            .Select(group => new AnalyticsIssue(group.Key.Category, group.Key.Severity, group.Count()))
-            .Take(10).ToListAsync(ct);
-        var courses = options.Where(course => !courseId.HasValue || course.Id == courseId.Value)
-            .Select(course =>
-            {
-                var results = analyzed.GetValueOrDefault(course.Id);
-                return new AnalyticsCourseTotals(course.Id, course.Name, counts.GetValueOrDefault(course.Id),
-                    results?.Completed ?? 0, results?.Partial ?? 0);
-            }).ToList();
-        return new(courseId, options, courses, issues);
+        var saved = await database.StudentSummaries.AsNoTracking()
+            .SingleOrDefaultAsync(s => s.TeacherId == teacherId && s.StudentId == studentId && s.CourseId == courseId, ct);
+        return new(saved?.Text ?? "", saved?.UpdatedAt);
     }
 
     [HttpGet] public async Task<IActionResult> Index()

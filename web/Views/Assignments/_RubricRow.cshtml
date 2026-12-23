@@ -1,0 +1,13 @@
+@model (string Key, HomeworkPlatform.Web.Models.Work.RubricRowForm Row)
+@{ var name = $"Rubric[{Model.Key}]"; var id = $"rubric-{Model.Key}"; }
+<fieldset class="border rounded p-3 mb-3 ep-rubric-row" data-rubric-row>
+    <legend class="visually-hidden">Criterion</legend>
+    <input type="hidden" name="Rubric.Index" value="@Model.Key" />
+    <div class="ep-rubric-row-top">
+        <div><label for="@id-name">Criterion</label><input id="@id-name" name="@(name).Criterion" value="@Model.Row.Criterion" maxlength="200" required class="form-control" /></div>
+        <div><label for="@id-points">Points</label><input id="@id-points" name="@(name).Points" value="@Model.Row.Points" type="number" min="1" max="100" required class="form-control" data-rubric-points /></div>
+    </div>
+    <label for="@id-description">What you look for (optional)</label>
+    <textarea id="@id-description" name="@(name).Description" maxlength="1000" rows="2" class="form-control">@Model.Row.Description</textarea>
+    <button type="button" class="btn btn-light btn-sm" data-rubric-remove>Remove criterion</button>
+</fieldset>

@@ -10,6 +10,10 @@ panel?.addEventListener("click", event => {
     const field = document.getElementById(isGrade ? "Grade" : "Feedback");
     const suggestion = isGrade ? button.dataset.suggestedGrade
         : panel.querySelector("[data-analysis-feedback]")?.textContent;
+    if (isGrade && !field) {
+        notice.textContent = "This assignment has a rubric. Give points for each criterion and the grade is calculated.";
+        return;
+    }
     if (!field || !suggestion) return;
 
     if (field.value !== "" || field.validity.badInput) {

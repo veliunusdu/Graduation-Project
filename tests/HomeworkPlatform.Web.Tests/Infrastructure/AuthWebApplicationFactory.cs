@@ -12,6 +12,8 @@ public class AuthWebApplicationFactory : WebApplicationFactory<HomeController>
 {
     internal static System.Runtime.CompilerServices.ConditionalWeakTable<HttpClient, AuthWebApplicationFactory> Owners { get; } = new();
     public bool EnableInitialData { get; set; }
+    /// <summary>Empty by default, so tests start with an empty database instead of the shared one.</summary>
+    public string SharedDataFolder { get; set; } = "";
     public Action<IServiceCollection>? ConfigureServices {get;set;}
     public string DirectoryPath { get; } = Path.Combine(Path.GetTempPath(), "HomeworkPlatform.Tests", Guid.NewGuid().ToString("N"));
     public string DatabasePath => Path.Combine(DirectoryPath, "identity.db");
@@ -28,6 +30,7 @@ public class AuthWebApplicationFactory : WebApplicationFactory<HomeController>
             ["CourseMaterials:RootPath"] = Path.Combine(DirectoryPath, "CourseMaterials"),
             ["SubmissionFiles:RootPath"] = Path.Combine(DirectoryPath, "SubmissionFiles"),
             ["Logging:LogLevel:Default"] = "Warning",
+            ["SharedData:Folder"] = SharedDataFolder,
             ["InitialData:Enabled"] = EnableInitialData.ToString()
         }));
     }

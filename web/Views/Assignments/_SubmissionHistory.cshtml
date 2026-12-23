@@ -1,0 +1,48 @@
+@model HomeworkPlatform.Web.Models.Domain.Submission
+@using System.Globalization
+@using HomeworkPlatform.Web.Models.Domain
+@{
+    var versions = (IReadOnlyList<SubmissionVersion>)ViewData["Versions"]!;
+    string Date(DateTime value) => value.ToString("dd MMM yyyy, HH:mm", CultureInfo.InvariantCulture) + " UTC";
+    var first = versions.Count > 0 ? versions[0].TeacherGrade : null;
+    var change = Model.TeacherGrade - first;
+}
+@if (versions.Count > 0)
+{
+    <section class="ep-card p-4 mt-4">
+        <h2>Submission history</h2>
+        <p class="small ep-muted">
+            @if (change is null) { <text>The current version is not graded yet.</text> }
+            else { <text>First grade @first, current grade @Model.TeacherGrade: @(change > 0 ? $"▲ {change} points up" : change < 0 ? $"▼ {-change} points down" : "no change").</text> }
+            Only versions you graded are kept.
+        </p>
+        @for (var i = versions.Count - 1; i >= 0; i--)
+        {
+            var version = versions[i];
+            <details class="ep-version">
+                <summary>Version @(i + 1) · grade @(version.TeacherGrade?.ToString() ?? "—") <small>submitted @Date(version.SubmittedAt), graded @Date(version.ReviewedAt)</small></summary>
+                @if (version.RubricScores.Count > 0)
+                {
+                    <ul>
+                        @foreach (var score in version.RubricScores)
+                        {
+                            var now = Model.RubricScores.FirstOrDefault(s => s.Criterion == score.Criterion);
+                            <li>@score.Criterion: @score.Points / @score.MaxPoints@(now == null ? "" : $", now {now.Points} / {now.MaxPoints}")</li>
+                        }
+                    </ul>
+                }
+                <h3>Feedback</h3>
+                <p class="ep-version-text">@version.TeacherFeedback</p>
+                @if (!string.IsNullOrWhiteSpace(version.Content))
+                {
+                    <h3>Submitted text</h3>
+                    <pre class="ep-review-content">@version.Content</pre>
+                }
+                @if (version.StoredFileName != null)
+                {
+                    <p><a asp-controller="SubmissionFiles" asp-action="DownloadVersion" asp-route-id="@version.Id">@version.OriginalFileName</a></p>
+                }
+            </details>
+        }
+    </section>
+}

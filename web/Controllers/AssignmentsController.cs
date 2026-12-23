@@ -18,7 +18,7 @@ namespace HomeworkPlatform.Web.Controllers;
 [RequestSizeLimit(SubmissionFileOptions.RequestSizeLimit)]
 [RequestFormLimits(MultipartBodyLengthLimit = SubmissionFileOptions.RequestSizeLimit)]
 public class AssignmentsController(ApplicationDbContext database, AssignmentFileStore files, AIServiceClient ai,
-    ILogger<AssignmentsController> logger, IDataProtectionProvider dataProtection) : Controller
+    HomeworkPlatform.Web.Services.NotificationCenter notifications, ILogger<AssignmentsController> logger, IDataProtectionProvider dataProtection) : Controller
 {
     private string UserId => User.FindFirstValue(ClaimTypes.NameIdentifier)!;
     private IQueryable<Assignment> Owned => database.Assignments.Include(a => a.Course).Include(a => a.Requirements)
@@ -31,6 +31,31 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
     {
         assignment.Title = model.Title.Trim(); assignment.Description = model.Description ?? "";
         assignment.DueDate = model.DueDate;
+    }
+    // Rows are updated in place. Grades already given keep their own copy of the criteria.
+    private static void ApplyRubric(Assignment assignment, AssignmentForm model)
+    {
+        if (!model.RubricEdited) return;
+        var saved = assignment.RubricCriteria.OrderBy(r => r.Order).ToList();
+        foreach (var extra in saved.Skip(model.Rubric.Count)) assignment.RubricCriteria.Remove(extra);
+        for (var i = 0; i < model.Rubric.Count; i++)
+        {
+            var row = i < saved.Count ? saved[i] : new AssignmentRubricCriterion { Order = saved.Count == 0 ? i + 1 : saved[^1].Order + i - saved.Count + 1 };
+            if (i >= saved.Count) assignment.RubricCriteria.Add(row);
+            row.Criterion = model.Rubric[i].Criterion.Trim();
+            row.Description = model.Rubric[i].Description?.Trim() ?? "";
+            row.Points = model.Rubric[i].Points!.Value;
+        }
+    }
+    private void ValidateRubric(AssignmentForm model)
+    {
+        if (model.Rubric.GroupBy(row => row.Criterion?.Trim(), StringComparer.OrdinalIgnoreCase).Any(group => !string.IsNullOrEmpty(group.Key) && group.Count() > 1))
+            ModelState.AddModelError(nameof(model.Rubric), "Give each rubric criterion a different name.");
+        // A missing or out-of-range value already has its own message.
+        int?[] points = model.Draft is { } draft ? draft.Rubric.Select(row => (int?)row.Points).ToArray() : model.Rubric.Select(row => row.Points).ToArray();
+        if (points.Length > 0 && points.All(value => value is >= 1 and <= 100) && points.Sum() is { } total && total != RubricScore.RequiredTotal)
+            ModelState.AddModelError(nameof(model.Rubric), $"The rubric must total {RubricScore.RequiredTotal} points. It now totals {total}: "
+                + (total < RubricScore.RequiredTotal ? $"add {RubricScore.RequiredTotal - total} more." : $"remove {total - RubricScore.RequiredTotal}."));
     }
     private async Task<bool> AddFiles(Assignment assignment, AssignmentForm model)
     {
@@ -246,6 +271,7 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
             if (!HasText(model.Description, 10000) || !HasDraftContent(draftForm))
                 ModelState.AddModelError("", "Complete the description, difficulty, learning objectives, requirements and rubric before publishing.");
         }
+        ValidateRubric(model);
         if (!ModelState.IsValid) return View(model);
         var assignment = new Assignment { CourseId = courseId, Title = model.Title.Trim(), Description = model.Description ?? "" };
         ApplyForm(assignment, model);
@@ -265,7 +291,9 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
                 Criterion = row.Criterion.Trim(), Description = row.Description.Trim(), Points = row.Points, Order = index + 1
             }).ToList();
         }
+        else ApplyRubric(assignment, model);
         database.Assignments.Add(assignment);
+        await notifications.AddNewAssignmentAsync(assignment);
         try { await database.SaveChangesAsync(); }
         catch (DbUpdateException exception)
         {
@@ -281,16 +309,19 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
     [HttpGet] public async Task<IActionResult> Edit([FromRoute] int id)
     {
         var assignment = await Owned.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id);
-        return assignment == null ? NotFound() : View(new AssignmentForm { Title = assignment.Title, Description = assignment.Description, DueDate = assignment.DueDate, ExistingAttachments = assignment.Attachments });
+        return assignment == null ? NotFound() : View(new AssignmentForm { Title = assignment.Title, Description = assignment.Description, DueDate = assignment.DueDate, ExistingAttachments = assignment.Attachments,
+            Rubric = assignment.RubricCriteria.OrderBy(r => r.Order).Select(r => new RubricRowForm { Criterion = r.Criterion, Description = r.Description, Points = r.Points }).ToList() });
     }
     [HttpPost] public async Task<IActionResult> Edit([FromRoute] int id, AssignmentForm model)
     {
         var assignment = await Owned.SingleOrDefaultAsync(a => a.Id == id);
         if (assignment == null) return NotFound();
         model.ExistingAttachments = assignment.Attachments.ToList();
+        ValidateRubric(model);
         if (!ModelState.IsValid) return View(model);
         if (!await AddFiles(assignment, model)) return View(model);
         ApplyForm(assignment, model);
+        ApplyRubric(assignment, model);
         try { await database.SaveChangesAsync(); }
         catch (DbUpdateException exception)
         {
@@ -317,6 +348,7 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
         var assignment = await Owned.SingleOrDefaultAsync(a => a.Id == id);
         if (assignment == null) return NotFound();
         if (await database.Submissions.AnyAsync(s => s.AssignmentId == id)) return DeleteWarning(assignment, "Bu ödev için öğrenci teslimi bulunduğundan ödev silinemez.");
+        if (await database.SubmissionVersions.AnyAsync(v => v.AssignmentId == id)) return DeleteWarning(assignment, "Bu ödev için notlandırılmış eski teslimler bulunduğundan ödev silinemez.");
         database.Assignments.Remove(assignment);
         try { await database.SaveChangesAsync(); }
         catch (DbUpdateException) { return DeleteWarning(assignment, "Bu ödeve bağlı kayıtlar bulunduğundan ödev silinemedi."); }
@@ -336,17 +368,22 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
     }
     [HttpPost] public async Task<IActionResult> Review([FromRoute] int id, ReviewForm model)
     {
-        var submission = await database.Submissions.Include(s => s.Assignment)
+        var submission = await database.Submissions.Include(s => s.Assignment).ThenInclude(a => a.RubricCriteria)
             .SingleOrDefaultAsync(s => s.Id == id && s.Assignment.Course.TeacherId == UserId);
         if (submission == null) return NotFound();
-        if (!ModelState.IsValid)
+        var rubric = submission.Assignment.RubricCriteria.OrderBy(r => r.Order).ToList();
+        if (rubric.Count > 0)
         {
-            await LoadStudentEmail(submission.StudentId);
-            ViewData["AnalysisPanel"] = await GetAnalysisPanelAsync(submission, HttpContext.RequestAborted);
-            return View("Submission", submission);
+            ModelState.Remove(nameof(model.Grade));
+            foreach (var row in rubric.Where(row => model.Scores.GetValueOrDefault(row.Id) is not { } points || points < 0 || points > row.Points))
+                ModelState.AddModelError($"Scores[{row.Id}]", $"{row.Criterion}: enter points from 0 to {row.Points}.");
         }
-        submission.TeacherFeedback = model.Feedback.Trim(); submission.TeacherGrade = model.Grade;
+        if (!ModelState.IsValid) return await SubmissionView(submission);
+        submission.RubricScores = rubric.Select(row => new RubricScore(row.Criterion, model.Scores[row.Id]!.Value, row.Points)).ToList();
+        submission.TeacherFeedback = model.Feedback.Trim();
+        submission.TeacherGrade = rubric.Count > 0 ? RubricScore.Grade(submission.RubricScores) : model.Grade;
         submission.ReviewedAt = DateTime.UtcNow;
+        await notifications.AddGradedAsync(submission);
         await database.SaveChangesAsync();
         return RedirectToAction(nameof(Submission), new { id });
     }
@@ -357,12 +394,18 @@ public class AssignmentsController(ApplicationDbContext database, AssignmentFile
     }
     [HttpGet] public async Task<IActionResult> Submission([FromRoute] int id)
     {
-        var submission = await database.Submissions.AsNoTracking().Include(s => s.Assignment)
+        var submission = await database.Submissions.AsNoTracking().Include(s => s.Assignment).ThenInclude(a => a.RubricCriteria)
             .SingleOrDefaultAsync(s => s.Id == id && s.Assignment.Course.TeacherId == UserId);
-        if (submission == null) return NotFound();
+        return submission == null ? NotFound() : await SubmissionView(submission);
+    }
+    private async Task<IActionResult> SubmissionView(Submission submission)
+    {
         await LoadStudentEmail(submission.StudentId);
         ViewData["AnalysisPanel"] = await GetAnalysisPanelAsync(submission, HttpContext.RequestAborted);
-        return View(submission);
+        ViewData["Versions"] = await database.SubmissionVersions.AsNoTracking()
+            .Where(v => v.AssignmentId == submission.AssignmentId && v.StudentId == submission.StudentId)
+            .OrderBy(v => v.ReviewedAt).ToListAsync();
+        return View("Submission", submission);
     }
 
     [HttpPost]
